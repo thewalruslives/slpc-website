@@ -68,11 +68,15 @@
 
     /* Selected list */
     .picked { background: var(--iron); border: 1px solid rgba(200,149,74,0.3); border-radius: 6px; padding: 1rem; }
-    .picked ul { list-style: none; display: flex; flex-wrap: wrap; gap: 0.5rem; }
-    .chip { display: inline-flex; align-items: center; gap: 0.35rem; background: var(--iron2); border: 1px solid rgba(200,149,74,0.45); border-radius: 999px; padding: 0.25rem 0.35rem 0.25rem 0.8rem; font-size: 0.95rem; }
-    .chip .held-tag { font-size: 0.72rem; color: var(--held); }
-    .chip button { border: 0; background: transparent; color: var(--fog); font-size: 1.1rem; line-height: 1; width: 32px; height: 32px; border-radius: 50%; cursor: pointer; }
+    .picked ul { list-style: none; display: grid; gap: 0.6rem; }
+    .picked .hint { color: var(--fog); font-size: 0.92rem; margin-bottom: 0.75rem; }
+    .chip { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0.5rem 0.75rem; background: var(--iron2); border: 1px solid rgba(200,149,74,0.45); border-radius: 6px; padding: 0.6rem 0.4rem 0.6rem 0.8rem; }
+    .chip .when { font-size: 1rem; }
+    .chip .held-tag { display: block; font-size: 0.75rem; color: var(--held); }
+    .chip select { grid-column: 1 / 2; padding: 0.55rem 2rem 0.55rem 0.65rem; font-size: 1rem; }
+    .chip button { grid-column: 2; grid-row: 1 / span 2; border: 0; background: transparent; color: var(--fog); font-size: 1.3rem; line-height: 1; width: 40px; height: 40px; border-radius: 50%; cursor: pointer; }
     .chip button:hover { background: rgba(255,255,255,0.08); color: var(--bone); }
+    @media (min-width: 640px) { .chip { grid-template-columns: 1fr 13rem auto; } .chip select { grid-column: 2; } .chip button { grid-column: 3; grid-row: 1; } }
     .empty { color: var(--fog); font-style: italic; }
 
     /* Form */
@@ -109,7 +113,7 @@
     <p class="eyebrow">Second Line Pleasure Club · 2027 Season</p>
     <h1>Pick your 2027 dates</h1>
     <div class="lede">
-      <p>Every boil is pre-ticketed, so you get a committed crowd on top of your regulars. We handle the full food program. Equipment, prep, service and cleanup are on us, and we pull the Temporary Food Facility permit. No kitchen access needed.</p>
+      <p>Every boil is pre-ticketed, so you get a committed crowd on top of your regulars. We handle the full food program. Equipment, prep, service and cleanup are on us. No kitchen access needed.</p>
       <p>Ticket revenue comes to us. Bar sales stay with you. No venue fee and no revenue share.</p>
       <p>Tap every date that could work. Two or three options helps us find a fit.</p>
     </div>
@@ -127,6 +131,7 @@
     <h2 id="picked-h">Your dates</h2>
     <div class="picked">
       <p id="empty" class="empty">No dates picked yet. Tap a green or amber date above.</p>
+      <p id="hint" class="hint hidden">Pick a start time for each date. Choose Flexible if any time works.</p>
       <ul id="chips"></ul>
     </div>
 
@@ -139,11 +144,9 @@
         <div><label for="phone">Phone</label><input id="phone" name="phone" type="tel" autocomplete="tel" inputmode="tel"></div>
         <div><label for="city">City <span class="req">*</span></label><input id="city" name="city" required autocomplete="address-level2"></div>
         <div><label for="headcount">Rough expected headcount</label><input id="headcount" name="headcount" inputmode="numeric" placeholder="150"></div>
-        <div><label for="timeOfDay">Time of day</label>
-          <select id="timeOfDay" name="timeOfDay"><option value="">Choose one</option><option>Midday</option><option>Afternoon</option><option>Evening</option><option>Flexible</option></select></div>
         <div><label for="eventType">Event type</label>
           <select id="eventType" name="eventType"><option value="">Choose one</option><option>Crawfish boil</option><option>Crab party</option><option>Block party</option><option>Not sure yet</option></select></div>
-        <div class="full"><label for="music">Do you already have live music that day?</label>
+        <div><label for="music">Do you already have live music that day?</label>
           <select id="music" name="music"><option value="">Choose one</option><option>Yes</option><option>No</option><option>Could book some</option></select></div>
         <div class="full"><label for="notes">Anything else</label><textarea id="notes" name="notes" placeholder="Outdoor space, parking, past events, anything we should know."></textarea></div>
         <div class="hp" aria-hidden="true"><label for="website">Website</label><input id="website" name="website" tabindex="-1" autocomplete="off"></div>
@@ -173,6 +176,16 @@
   var DOW = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
   var status = {};      // 'YYYY-MM-DD' -> status
   var selected = {};    // 'YYYY-MM-DD' -> true
+  var times = {};       // 'YYYY-MM-DD' -> start time
+  var START_TIMES = (function () {
+    var out = [];
+    for (var m = 600; m <= 1200; m += 30) {
+      var h = Math.floor(m / 60);
+      out.push(((h + 11) % 12 + 1) + ':' + (m % 60 ? '30' : '00') + ' ' + (h < 12 ? 'AM' : 'PM'));
+    }
+    out.push('Flexible');
+    return out;
+  })();
   var sent = false;
   var today = new Date(); today.setHours(0,0,0,0);
 
@@ -232,9 +245,14 @@
   function renderPicked() {
     var list = Object.keys(selected).sort();
     $('empty').classList.toggle('hidden', list.length > 0);
+    $('hint').classList.toggle('hidden', list.length === 0);
     $('chips').innerHTML = list.map(function (d) {
-      return '<li class="chip">' + pretty(d) +
-        (status[d] === 'Held' ? ' <span class="held-tag">being worked out</span>' : '') +
+      var opts = '<option value="">Start time</option>' + START_TIMES.map(function (t) {
+        return '<option' + (times[d] === t ? ' selected' : '') + '>' + t + '</option>';
+      }).join('');
+      return '<li class="chip"><span class="when">' + pretty(d) +
+        (status[d] === 'Held' ? '<span class="held-tag">being worked out, ask anyway</span>' : '') + '</span>' +
+        '<select data-time="' + d + '" aria-label="Start time for ' + pretty(d) + '">' + opts + '</select>' +
         '<button type="button" data-rm="' + d + '" aria-label="Remove ' + pretty(d) + '">×</button></li>';
     }).join('');
     if (!sent) $('form-wrap').classList.toggle('hidden', list.length === 0);
@@ -247,7 +265,7 @@
     var b = e.target.closest('.day');
     if (!b || b.disabled) return;
     var d = b.getAttribute('data-d');
-    if (selected[d]) delete selected[d]; else selected[d] = true;
+    if (selected[d]) { delete selected[d]; delete times[d]; } else selected[d] = true;
     b.classList.toggle('selected', !!selected[d]);
     b.setAttribute('aria-pressed', !!selected[d]);
     renderPicked();
@@ -257,7 +275,15 @@
     var b = e.target.closest('[data-rm]');
     if (!b) return;
     delete selected[b.getAttribute('data-rm')];
+    delete times[b.getAttribute('data-rm')];
     render();
+  });
+
+  $('chips').addEventListener('change', function (e) {
+    var sel = e.target.closest('[data-time]');
+    if (!sel) return;
+    times[sel.getAttribute('data-time')] = sel.value;
+    sel.classList.toggle('bad', !sel.value);
   });
 
   $('bar-go').addEventListener('click', function () {
@@ -269,6 +295,13 @@
     var err = $('err'); err.textContent = '';
     var dates = Object.keys(selected).sort();
     if (!dates.length) { err.textContent = 'Pick at least one date.'; return; }
+    var noTime = dates.filter(function (d) { return !times[d]; });
+    if (noTime.length) {
+      noTime.forEach(function (d) { var el = document.querySelector('[data-time="' + d + '"]'); if (el) el.classList.add('bad'); });
+      err.textContent = 'Pick a start time for ' + noTime.map(pretty).join(', ') + '.';
+      $('picked-h').scrollIntoView({ behavior: 'smooth' });
+      return;
+    }
     var need = [['venue','Venue name'], ['contact','Your name and role'], ['email','Email'], ['city','City']];
     var missing = [];
     need.forEach(function (n) {
@@ -280,8 +313,9 @@
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.value.trim())) {
       email.classList.add('bad'); err.textContent = 'That email address does not look right.'; return;
     }
-    var payload = { dates: dates };
-    ['venue','contact','email','phone','city','headcount','timeOfDay','eventType','music','notes','website']
+    var payload = { dates: dates, times: {} };
+    dates.forEach(function (d) { payload.times[d] = times[d]; });
+    ['venue','contact','email','phone','city','headcount','eventType','music','notes','website']
       .forEach(function (k) { payload[k] = $(k).value; });
 
     var btn = $('submit'); btn.disabled = true; btn.textContent = 'Sending';
@@ -290,15 +324,15 @@
         btn.disabled = false; btn.textContent = 'Send request';
         if (!res || !res.ok) {
           err.textContent = (res && res.error) || 'Something went wrong. Please try again.';
-          if (res && res.gone) { res.gone.forEach(function (d) { delete selected[d]; }); load(); }
+          if (res && res.gone) { res.gone.forEach(function (d) { delete selected[d]; delete times[d]; }); load(); }
           return;
         }
         sent = true;
         try { if (window.fbq) fbq('track', 'Lead'); } catch (x) {}
-        var names = res.dates.length ? res.dates : dates.map(pretty);
+        var names = res.dates.length ? res.dates : dates.map(function (d) { return pretty(d) + ' at ' + times[d]; });
         var done = $('done');
-        done.innerHTML = '<p><strong>Request sent.</strong></p><p>You asked about ' + names.map(esc).join(', ') +
-          '.</p>' + (res.confirmed ? '<p>A copy is on its way to ' + esc(payload.email) + '. If it is not there in a few minutes, check spam.</p>' : '') +
+        done.innerHTML = '<p><strong>Request sent.</strong></p><p>You asked about:</p><ul style="margin:0.4rem 0 0 1.2rem">' + names.map(function (n) { return '<li>' + esc(n) + '</li>'; }).join('') +
+          '</ul>' + (res.confirmed ? '<p>A copy is on its way to ' + esc(payload.email) + '. If it is not there in a few minutes, check spam.</p>' : '') +
           '<p>Aaron will be in touch at ' + esc(payload.email) + '. If you think of anything else, email aaron@secondlinepleasure.club or call 415-602-0182.</p>';
         $('form-wrap').classList.add('hidden');
         $('bar').classList.remove('show');

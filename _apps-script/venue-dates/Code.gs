@@ -26,13 +26,22 @@ var CONFIG = {
 
 var REQUEST_HEADERS = [
   'Submitted At', 'Venue', 'Contact Name', 'Email', 'Phone', 'City',
-  'Requested Dates', 'Time of Day', 'Event Type', 'Headcount', 'Has Music',
+  'Requested Dates', 'Start Times', 'Event Type', 'Headcount', 'Has Music',
   'Notes', 'Status'
 ];
 
 var VALID_STATUS = { Open: 1, Blocked: 1, Held: 1, Confirmed: 1 };
 var REQUESTABLE = { Open: 1, Held: 1 };
-var TIME_OPTIONS = ['Midday', 'Afternoon', 'Evening', 'Flexible'];
+// Start times a venue can pick for each date: 10:00 AM to 8:00 PM in half hours, or Flexible.
+var START_TIMES = (function () {
+  var out = [];
+  for (var m = 10 * 60; m <= 20 * 60; m += 30) {
+    var h = Math.floor(m / 60), mm = m % 60;
+    out.push(((h + 11) % 12 + 1) + ':' + (mm ? '30' : '00') + ' ' + (h < 12 ? 'AM' : 'PM'));
+  }
+  out.push('Flexible');
+  return out;
+})();
 var EVENT_OPTIONS = ['Crawfish boil', 'Crab party', 'Block party', 'Not sure yet'];
 var MUSIC_OPTIONS = ['Yes', 'No', 'Could book some'];
 
@@ -106,7 +115,6 @@ function submitRequest(form) {
     email: clean_(form.email, 200),
     phone: clean_(form.phone, 50),
     city: clean_(form.city, 120),
-    timeOfDay: pick_(form.timeOfDay, TIME_OPTIONS),
     eventType: pick_(form.eventType, EVENT_OPTIONS),
     headcount: clean_(form.headcount, 50),
     music: pick_(form.music, MUSIC_OPTIONS),
@@ -147,6 +155,17 @@ function submitRequest(form) {
   }
   wanted.sort();
 
+  // One start time per date.
+  var rawTimes = (form.times && typeof form.times === 'object') ? form.times : {};
+  var times = {};
+  var noTime = [];
+  wanted.forEach(function (d) {
+    times[d] = pick_(rawTimes[d], START_TIMES);
+    if (!times[d]) noTime.push(pretty_(d));
+  });
+  if (noTime.length) return { ok: false, error: 'Pick a start time for ' + noTime.join(', ') + '.' };
+  f.times = times;
+
   // Rate limit across all visitors.
   var cache = CacheService.getScriptCache();
   var hourKey = 'n' + Utilities.formatDate(new Date(), 'UTC', 'yyyyMMddHH');
@@ -159,10 +178,11 @@ function submitRequest(form) {
   lock.waitLock(20000);
   try {
     var sh = requestsSheet_();
-    var prettyDates = wanted.map(pretty_).join(', ');
+    var prettyDates = wanted.map(function (d) { return pretty_(d); }).join(', ');
+    var startTimes = wanted.map(function (d) { return pretty_(d) + ': ' + times[d]; }).join('; ');
     sh.appendRow([
       new Date(), f.venue, f.contact, f.email, f.phone, f.city, prettyDates,
-      f.timeOfDay, f.eventType, f.headcount, f.music, f.notes, 'New'
+      startTimes, f.eventType, f.headcount, f.music, f.notes, 'New'
     ].map(safeCell_));
     cache.put(hourKey, String(count + 1), 3600);
   } finally {
@@ -190,7 +210,7 @@ function submitRequest(form) {
     }
   }
 
-  return { ok: true, dates: wanted.map(pretty_), confirmed: confirmed };
+  return { ok: true, dates: wanted.map(function (d) { return dateLine_(d, times[d]); }), confirmed: confirmed };
 }
 
 function requestsSheet_() {
@@ -211,15 +231,14 @@ function sendNotice_(f, dates) {
   var lines = [
     'New date request from the 2027 calendar page.',
     '',
-    'REQUESTED DATES',
-    dates.map(function (d) { return '  ' + pretty_(d, true); }).join('\n'),
+    'REQUESTED DATES AND START TIMES',
+    dates.map(function (d) { return '  ' + dateLine_(d, f.times[d], true); }).join('\n'),
     '',
     'Venue:            ' + f.venue,
     'Contact:          ' + f.contact,
     'Email:            ' + f.email,
     'Phone:            ' + (f.phone || 'not given'),
     'City:             ' + f.city,
-    'Time of day:      ' + (f.timeOfDay || 'not given'),
     'Event type:       ' + (f.eventType || 'not given'),
     'Headcount:        ' + (f.headcount || 'not given'),
     'Live music:       ' + (f.music || 'not given'),
@@ -251,11 +270,10 @@ function sendConfirmation_(f, dates) {
     'Thanks for asking about a Second Line Pleasure Club date at ' + f.venue + '. We have your request.',
     '',
     'You asked about:',
-    dates.map(function (d) { return '  ' + pretty_(d, true); }).join('\n'),
+    dates.map(function (d) { return '  ' + dateLine_(d, f.times[d], true); }).join('\n'),
     '',
     'What you told us:',
     '  City: ' + f.city,
-    '  Time of day: ' + (f.timeOfDay || 'not given'),
     '  Event type: ' + (f.eventType || 'not given'),
     '  Headcount: ' + (f.headcount || 'not given'),
     '  Live music: ' + (f.music || 'not given'),
@@ -300,6 +318,10 @@ function safeCell_(v) {
   return v;
 }
 
+function dateLine_(iso, time, long) {
+  return pretty_(iso, long) + (time === 'Flexible' ? ', start time flexible' : ' at ' + time);
+}
+
 function pretty_(iso, long) {
   var p = iso.split('-');
   var d = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]));
@@ -323,9 +345,10 @@ function testSubmit() {
   var open = getCalendar().filter(function (r) { return REQUESTABLE[r.s]; }).slice(0, 2);
   var res = submitRequest({
     venue: 'TEST Venue (delete me)', contact: 'Test Person, GM', email: CONFIG.NOTIFY_TO,
-    phone: '415-555-0100', city: 'Oakland', timeOfDay: 'Afternoon', eventType: 'Crawfish boil',
+    phone: '415-555-0100', city: 'Oakland', eventType: 'Crawfish boil',
     headcount: '150', music: 'Could book some', notes: 'Test submission from the script editor.',
-    dates: open.map(function (r) { return r.d; })
+    dates: open.map(function (r) { return r.d; }),
+    times: open.reduce(function (o, r, i) { o[r.d] = i ? 'Flexible' : '3:00 PM'; return o; }, {})
   });
   console.log(JSON.stringify(res));
 }
