@@ -1,0 +1,331 @@
+/**
+ * SLPC 2027 Venue Date Requests
+ * Google Apps Script web app. Deploy as: Execute as "Me", Access "Anyone".
+ *
+ * Privacy rules this file enforces:
+ *  - Only columns A (Date) and D (Status) of "2027 Calendar" are ever read
+ *    for the public. Columns F, G, H (Venue, Region, Notes) are never read,
+ *    so they cannot reach the browser.
+ *  - Submissions only ever append to the "Requests" tab. Nothing in this
+ *    file writes to "2027 Calendar".
+ */
+
+var CONFIG = {
+  SPREADSHEET_ID: '1IjS0Q3LZquHFwZlL509BwkoVcBA6zALLu-Cg8ZSKWTs',
+  CALENDAR_TAB: '2027 Calendar',
+  REQUESTS_TAB: 'Requests',
+  NOTIFY_TO: 'aaron@secondlinepleasure.club',
+  SENDER_NAME: 'SLPC Date Requests',
+  YEAR: 2027,
+  FIRST_ROW: 2,
+  LAST_ROW: 366,
+  CACHE_SECONDS: 45,          // calendar refreshes within a minute of a sheet edit
+  MAX_SUBMITS_PER_HOUR: 30,   // protects the daily mail quota from abuse
+  MAX_DATES_PER_REQUEST: 15
+};
+
+var REQUEST_HEADERS = [
+  'Submitted At', 'Venue', 'Contact Name', 'Email', 'Phone', 'City',
+  'Requested Dates', 'Time of Day', 'Event Type', 'Headcount', 'Has Music',
+  'Notes', 'Status'
+];
+
+var VALID_STATUS = { Open: 1, Blocked: 1, Held: 1, Confirmed: 1 };
+var REQUESTABLE = { Open: 1, Held: 1 };
+var TIME_OPTIONS = ['Midday', 'Afternoon', 'Evening', 'Flexible'];
+var EVENT_OPTIONS = ['Crawfish boil', 'Crab party', 'Block party', 'Not sure yet'];
+var MUSIC_OPTIONS = ['Yes', 'No', 'Could book some'];
+
+/* ───────────── Web app entry ───────────── */
+
+function doGet() {
+  return HtmlService.createTemplateFromFile('Index')
+    .evaluate()
+    .setTitle('Request a 2027 Date | Second Line Pleasure Club')
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1')
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+}
+
+/* ───────────── Public read: date + status only ───────────── */
+
+/**
+ * Returns [{d: 'YYYY-MM-DD', s: 'Open'|'Blocked'|'Held'|'Confirmed'}, ...].
+ * Nothing else leaves this function.
+ */
+function getCalendar() {
+  var cache = CacheService.getScriptCache();
+  var hit = cache.get('cal');
+  if (hit) return JSON.parse(hit);
+  var out = readCalendar_();
+  cache.put('cal', JSON.stringify(out), CONFIG.CACHE_SECONDS);
+  return out;
+}
+
+function readCalendar_() {
+  var sh = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID).getSheetByName(CONFIG.CALENDAR_TAB);
+  if (!sh) throw new Error('Calendar tab not found');
+  var n = CONFIG.LAST_ROW - CONFIG.FIRST_ROW + 1;
+  // Column A only, then column D only. Columns E to H are never touched.
+  var dates = sh.getRange(CONFIG.FIRST_ROW, 1, n, 1).getValues();
+  var stats = sh.getRange(CONFIG.FIRST_ROW, 4, n, 1).getDisplayValues();
+  var tz = Session.getScriptTimeZone();
+  var out = [];
+  for (var i = 0; i < n; i++) {
+    var iso = toIso_(dates[i][0], i, tz);
+    if (!iso) continue;
+    var s = String(stats[i][0] || '').trim();
+    s = s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
+    if (!VALID_STATUS[s]) s = 'Blocked'; // blank or unknown: treat as not available
+    out.push({ d: iso, s: s });
+  }
+  return out;
+}
+
+function toIso_(v, i, tz) {
+  if (v instanceof Date && !isNaN(v)) return Utilities.formatDate(v, tz, 'yyyy-MM-dd');
+  if (v) {
+    var p = new Date(String(v));
+    if (!isNaN(p)) return Utilities.formatDate(p, tz, 'yyyy-MM-dd');
+  }
+  // Fallback: row 2 is Jan 1, row 366 is Dec 31.
+  var d = new Date(CONFIG.YEAR, 0, 1 + i);
+  return d.getFullYear() === CONFIG.YEAR ? Utilities.formatDate(d, tz, 'yyyy-MM-dd') : null;
+}
+
+/* ───────────── Submission: append to Requests only ───────────── */
+
+function submitRequest(form) {
+  form = form || {};
+
+  // Honeypot. Bots fill hidden fields. Pretend success, store nothing.
+  if (clean_(form.website, 200)) return { ok: true, dates: [] };
+
+  var f = {
+    venue: clean_(form.venue, 200),
+    contact: clean_(form.contact, 200),
+    email: clean_(form.email, 200),
+    phone: clean_(form.phone, 50),
+    city: clean_(form.city, 120),
+    timeOfDay: pick_(form.timeOfDay, TIME_OPTIONS),
+    eventType: pick_(form.eventType, EVENT_OPTIONS),
+    headcount: clean_(form.headcount, 50),
+    music: pick_(form.music, MUSIC_OPTIONS),
+    notes: clean_(form.notes, 3000)
+  };
+
+  var missing = [];
+  if (!f.venue) missing.push('Venue name');
+  if (!f.contact) missing.push('Your name and role');
+  if (!f.email) missing.push('Email');
+  if (!f.city) missing.push('City');
+  if (missing.length) return { ok: false, error: 'Please fill in: ' + missing.join(', ') + '.' };
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(f.email)) {
+    return { ok: false, error: 'That email address does not look right.' };
+  }
+
+  // Dates: must be real 2027 dates that are currently Open or Held.
+  var asked = Array.isArray(form.dates) ? form.dates : [];
+  var seen = {};
+  var wanted = [];
+  asked.forEach(function (d) {
+    d = String(d);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(d) && !seen[d]) { seen[d] = 1; wanted.push(d); }
+  });
+  if (!wanted.length) return { ok: false, error: 'Pick at least one date.' };
+  if (wanted.length > CONFIG.MAX_DATES_PER_REQUEST) {
+    return { ok: false, error: 'Please pick ' + CONFIG.MAX_DATES_PER_REQUEST + ' dates or fewer.' };
+  }
+  var statusByDate = {};
+  readCalendar_().forEach(function (r) { statusByDate[r.d] = r.s; });
+  var gone = wanted.filter(function (d) { return !REQUESTABLE[statusByDate[d]]; });
+  if (gone.length) {
+    return {
+      ok: false,
+      error: 'These dates were just taken: ' + gone.map(pretty_).join(', ') + '. Remove them and send again.',
+      gone: gone
+    };
+  }
+  wanted.sort();
+
+  // Rate limit across all visitors.
+  var cache = CacheService.getScriptCache();
+  var hourKey = 'n' + Utilities.formatDate(new Date(), 'UTC', 'yyyyMMddHH');
+  var count = Number(cache.get(hourKey) || 0);
+  if (count >= CONFIG.MAX_SUBMITS_PER_HOUR) {
+    return { ok: false, error: 'We are getting a lot of requests right now. Please email ' + CONFIG.NOTIFY_TO + ' directly.' };
+  }
+
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var sh = requestsSheet_();
+    var prettyDates = wanted.map(pretty_).join(', ');
+    sh.appendRow([
+      new Date(), f.venue, f.contact, f.email, f.phone, f.city, prettyDates,
+      f.timeOfDay, f.eventType, f.headcount, f.music, f.notes, 'New'
+    ].map(safeCell_));
+    cache.put(hourKey, String(count + 1), 3600);
+  } finally {
+    lock.releaseLock();
+  }
+
+  try {
+    sendNotice_(f, wanted);
+  } catch (err) {
+    // The row is saved. A mail failure should not lose the request or scare the venue.
+    console.error('Mail failed: ' + err);
+  }
+
+  // Copy to the venue. Limited to one per address per hour, so the form
+  // cannot be used to flood someone else's inbox from our account.
+  var confirmed = false;
+  var mailKey = 'c' + Utilities.base64EncodeWebSafe(f.email.toLowerCase()).slice(0, 200);
+  if (!cache.get(mailKey)) {
+    try {
+      sendConfirmation_(f, wanted);
+      cache.put(mailKey, '1', 3600);
+      confirmed = true;
+    } catch (err) {
+      console.error('Confirmation mail failed: ' + err);
+    }
+  }
+
+  return { ok: true, dates: wanted.map(pretty_), confirmed: confirmed };
+}
+
+function requestsSheet_() {
+  var ss = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID);
+  var sh = ss.getSheetByName(CONFIG.REQUESTS_TAB);
+  if (!sh) {
+    sh = ss.insertSheet(CONFIG.REQUESTS_TAB);
+    sh.getRange(1, 1, 1, REQUEST_HEADERS.length).setValues([REQUEST_HEADERS]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+  } else if (sh.getLastRow() === 0) {
+    sh.getRange(1, 1, 1, REQUEST_HEADERS.length).setValues([REQUEST_HEADERS]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+function sendNotice_(f, dates) {
+  var lines = [
+    'New date request from the 2027 calendar page.',
+    '',
+    'REQUESTED DATES',
+    dates.map(function (d) { return '  ' + pretty_(d, true); }).join('\n'),
+    '',
+    'Venue:            ' + f.venue,
+    'Contact:          ' + f.contact,
+    'Email:            ' + f.email,
+    'Phone:            ' + (f.phone || 'not given'),
+    'City:             ' + f.city,
+    'Time of day:      ' + (f.timeOfDay || 'not given'),
+    'Event type:       ' + (f.eventType || 'not given'),
+    'Headcount:        ' + (f.headcount || 'not given'),
+    'Live music:       ' + (f.music || 'not given'),
+    '',
+    'Anything else:',
+    f.notes || '(nothing)',
+    '',
+    'Saved to the Requests tab:',
+    'https://docs.google.com/spreadsheets/d/' + CONFIG.SPREADSHEET_ID + '/edit',
+    '',
+    'Reply to this email to answer ' + f.contact + ' directly.'
+  ];
+  MailApp.sendEmail({
+    to: CONFIG.NOTIFY_TO,
+    replyTo: f.email,
+    name: CONFIG.SENDER_NAME,
+    subject: 'Date request: ' + f.venue,
+    body: lines.join('\n')
+  });
+}
+
+// Only the venue's own answers go back to them. Free text from the notes box
+// is left out, so nobody can use this email to carry a message of their own.
+function sendConfirmation_(f, dates) {
+  var first = f.contact.split(/[,(]/)[0].trim().split(/\s+/)[0] || 'there';
+  var lines = [
+    'Hi ' + first + ',',
+    '',
+    'Thanks for asking about a Second Line Pleasure Club date at ' + f.venue + '. We have your request.',
+    '',
+    'You asked about:',
+    dates.map(function (d) { return '  ' + pretty_(d, true); }).join('\n'),
+    '',
+    'What you told us:',
+    '  City: ' + f.city,
+    '  Time of day: ' + (f.timeOfDay || 'not given'),
+    '  Event type: ' + (f.eventType || 'not given'),
+    '  Headcount: ' + (f.headcount || 'not given'),
+    '  Live music: ' + (f.music || 'not given'),
+    '',
+    'This is a request, not a booking. A date is yours once we confirm it with you directly.',
+    'Aaron will be in touch. If anything changes on your end, reply to this email.',
+    '',
+    'Aaron Salit',
+    'Second Line Pleasure Club',
+    'aaron@secondlinepleasure.club',
+    '415-602-0182',
+    'secondlinepleasure.club',
+    'Instagram @secondlinepleasureclub',
+    '',
+    'You got this because someone entered this address on our 2027 date request page.',
+    'If that was not you, you can ignore it.'
+  ];
+  MailApp.sendEmail({
+    to: f.email,
+    replyTo: CONFIG.NOTIFY_TO,
+    name: 'Second Line Pleasure Club',
+    subject: 'We got your date request: ' + f.venue,
+    body: lines.join('\n')
+  });
+}
+
+/* ───────────── Helpers ───────────── */
+
+function clean_(v, max) {
+  if (v === null || v === undefined) return '';
+  return String(v).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').trim().slice(0, max);
+}
+
+function pick_(v, options) {
+  v = clean_(v, 50);
+  return options.indexOf(v) >= 0 ? v : '';
+}
+
+// Stops a submitted value like =IMPORTXML(...) from running as a formula in the sheet.
+function safeCell_(v) {
+  if (typeof v === 'string' && /^[=+\-@\t\r]/.test(v)) return "'" + v;
+  return v;
+}
+
+function pretty_(iso, long) {
+  var p = iso.split('-');
+  var d = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]));
+  return Utilities.formatDate(d, Session.getScriptTimeZone(), long ? 'EEEE, MMMM d, yyyy' : 'EEE MMM d, yyyy');
+}
+
+/* ───────────── Manual checks (run from the editor) ───────────── */
+
+// Run once after pasting the code. Grants access and prints a sample of what the public sees.
+function testRead() {
+  CacheService.getScriptCache().remove('cal');
+  var cal = getCalendar();
+  console.log(cal.length + ' days. First three: ' + JSON.stringify(cal.slice(0, 3)));
+  var counts = {};
+  cal.forEach(function (r) { counts[r.s] = (counts[r.s] || 0) + 1; });
+  console.log('Status counts: ' + JSON.stringify(counts));
+}
+
+// Sends one test request through the real path. Delete the row from Requests afterward.
+function testSubmit() {
+  var open = getCalendar().filter(function (r) { return REQUESTABLE[r.s]; }).slice(0, 2);
+  var res = submitRequest({
+    venue: 'TEST Venue (delete me)', contact: 'Test Person, GM', email: CONFIG.NOTIFY_TO,
+    phone: '415-555-0100', city: 'Oakland', timeOfDay: 'Afternoon', eventType: 'Crawfish boil',
+    headcount: '150', music: 'Could book some', notes: 'Test submission from the script editor.',
+    dates: open.map(function (r) { return r.d; })
+  });
+  console.log(JSON.stringify(res));
+}
