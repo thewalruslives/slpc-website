@@ -45,7 +45,7 @@ After you change the code, open **Deploy**, then **Manage deployments**. Click t
 
 | Permission | Why |
 |---|---|
-| See, edit, create spreadsheets | Read Date and Status, and append to Requests. Google has no read-only scope that also allows appending. The code never writes to 2027 Calendar. |
+| See, edit, create spreadsheets | Read Date and Status, append to Requests, and mark requested Open dates as Held in 2027 Calendar. |
 | Read, compose, send and delete email (Gmail) | Needed to send as the SLPC alias. The code only sends one notice to aaron@secondlinepleasure.club per request, plus one confirmation to the venue. It reads only your list of send-as addresses. |
 
 "Anyone" on the deployment means anyone can load the page. It does not give anyone access to the sheet. Visitors only ever receive what `getCalendar()` and `submitRequest()` return.
@@ -53,12 +53,18 @@ After you change the code, open **Deploy**, then **Manage deployments**. Click t
 ## How the requirements are met
 
 - **Date and status only.** `readCalendar_()` reads column A and column D in two separate calls and returns `{d, s}` pairs. Columns E to H are never read, so they cannot be in any response.
-- **Requests never touch the calendar.** `submitRequest()` only calls `appendRow` on the Requests tab. Before saving, it re-reads the calendar and refuses dates that are no longer Open or Held.
+- **Requests auto-hold dates.** Before saving, `submitRequest()` re-reads the calendar and refuses dates that are no longer Open or Held. It appends the request to Requests, then for each date:
+  - **Open** becomes **Held**. Time of Day is filled from the start time (10:00 AM to 12:30 PM is Midday, 1:00 to 4:30 PM is Afternoon, 5:00 PM on is Evening, Flexible leaves it blank). Venue and Region are filled with the venue name and city if they are empty. Notes gets a line starting "Web request" with the contact, email, phone, start time, event type, headcount, live music and their notes.
+  - **Already Held** keeps its status, venue and time. Notes gets a line starting "Also requested."
+  - **Confirmed and Blocked** dates are never changed.
+  - At most 40 dates a day are auto-held. Past that, requests still save and email you, but the dates stay Open, and the notice email says so.
 - **Within a minute.** The server caches the calendar for 45 seconds. Open pages refresh it every 60 seconds.
 - **Abuse limits.** A hidden honeypot field catches bots. Submissions are capped at 30 an hour across all visitors and 15 dates per request. Values that start with `=`, `+`, `-` or `@` are stored as text, so a submission cannot run a formula in your sheet.
 - **Venue confirmation.** The venue gets a copy listing their dates and answers, with replies going to aaron@secondlinepleasure.club. It leaves out the notes box, so nobody can use it to send their own message from your account. Each address gets at most one confirmation an hour.
 - **Mail quota.** Each request sends two emails. A Workspace account can send 1,500 recipients a day, so the 30 an hour cap keeps you well under. If an email fails, the row is still saved.
 
-## Moving a date to Held or Confirmed
+## Managing dates
 
-Change column D in 2027 Calendar by hand, as you do now. Live pages show the change within a minute.
+Requests hold their dates for you. To confirm a date, or to release a hold you do not want, change column D in 2027 Calendar by hand. When you release a hold, clear the Venue, Region and Notes cells too. Live pages show changes within a minute.
+
+To find holds made by the form, filter Notes for "Web request".

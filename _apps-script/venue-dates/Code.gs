@@ -6,8 +6,10 @@
  *  - Only columns A (Date) and D (Status) of "2027 Calendar" are ever read
  *    for the public. Columns F, G, H (Venue, Region, Notes) are never read,
  *    so they cannot reach the browser.
- *  - Submissions only ever append to the "Requests" tab. Nothing in this
- *    file writes to "2027 Calendar".
+ *  - Submissions append to the "Requests" tab, and mark requested dates that
+ *    are Open as Held on "2027 Calendar", filling in Time of Day, Venue,
+ *    Region and Notes from the form. Confirmed and Blocked dates are never
+ *    touched. A daily cap stops one visitor from holding the whole year.
  */
 
 var CONFIG = {
@@ -24,7 +26,8 @@ var CONFIG = {
   LAST_ROW: 366,
   CACHE_SECONDS: 45,          // calendar refreshes within a minute of a sheet edit
   MAX_SUBMITS_PER_HOUR: 30,   // protects the daily mail quota from abuse
-  MAX_DATES_PER_REQUEST: 15
+  MAX_DATES_PER_REQUEST: 15,
+  MAX_AUTO_HOLDS_PER_DAY: 40  // past this, requests still save but dates stay Open
 };
 
 var REQUEST_HEADERS = [
@@ -188,6 +191,8 @@ function submitRequest(form) {
       startTimes, f.eventType, f.headcount, f.music, f.notes, 'New'
     ].map(safeCell_));
     cache.put(hourKey, String(count + 1), 3600);
+    f.held = holdDates_(f, wanted, times);
+    cache.remove('cal'); // show the new holds on the page right away
   } finally {
     lock.releaseLock();
   }
@@ -236,6 +241,8 @@ function sendNotice_(f, dates) {
     '',
     'REQUESTED DATES AND START TIMES',
     dates.map(function (d) { return '  ' + dateLine_(d, f.times[d], true); }).join('\n'),
+    '',
+    holdSummary_(f, dates),
     '',
     'Venue:            ' + f.venue,
     'Contact:          ' + f.contact,
@@ -307,6 +314,93 @@ function send_(to, subject, body, opts) {
     console.warn(CONFIG.SEND_AS + ' is not a send-as alias. Sent from the main address instead.');
   }
   GmailApp.sendEmail(to, subject, body, opts);
+}
+
+/* ───────────── Auto hold on the calendar ───────────── */
+
+/**
+ * For each requested date: if it is Open, set it to Held and fill in
+ * Time of Day, Venue, Region and Notes from the form. If it is already Held,
+ * add the request to Notes and leave everything else alone.
+ * Returns {held: [...], alsoAsked: [...], capped: [...]}, ISO dates.
+ */
+function holdDates_(f, dates, times) {
+  var out = { held: [], alsoAsked: [], capped: [] };
+  var sh = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID).getSheetByName(CONFIG.CALENDAR_TAB);
+  var n = CONFIG.LAST_ROW - CONFIG.FIRST_ROW + 1;
+  var colA = sh.getRange(CONFIG.FIRST_ROW, 1, n, 1).getValues();
+  var tz = Session.getScriptTimeZone();
+  var rowOf = {};
+  for (var i = 0; i < n; i++) {
+    var iso = toIso_(colA[i][0], i, tz);
+    if (iso) rowOf[iso] = CONFIG.FIRST_ROW + i;
+  }
+
+  var props = PropertiesService.getScriptProperties();
+  var dayKey = 'holds' + Utilities.formatDate(new Date(), tz, 'yyyyMMdd');
+  var usedToday = Number(props.getProperty(dayKey) || 0);
+  var stamp = Utilities.formatDate(new Date(), tz, 'MMM d');
+
+  dates.forEach(function (d) {
+    var row = rowOf[d];
+    if (!row) return;
+    var range = sh.getRange(row, 4, 1, 5); // D Status, E Time of Day, F Venue, G Region, H Notes
+    var v = range.getValues()[0];
+    var status = String(v[0] || '').trim().toLowerCase();
+    var line = noteLine_(f, times[d], stamp);
+
+    if (status === 'open') {
+      if (usedToday >= CONFIG.MAX_AUTO_HOLDS_PER_DAY) { out.capped.push(d); return; }
+      var tod = timeOfDay_(times[d]);
+      range.setValues([[
+        'Held',
+        v[1] || tod,
+        v[2] ? v[2] : safeCell_(f.venue),
+        v[3] ? v[3] : safeCell_(f.city),
+        safeCell_(v[4] ? v[4] + '\n' + line : line)
+      ]]);
+      usedToday++;
+      out.held.push(d);
+    } else if (status === 'held') {
+      range.getCell(1, 5).setValue(safeCell_((v[4] ? v[4] + '\n' : '') + 'Also requested. ' + line));
+      out.alsoAsked.push(d);
+    }
+  });
+
+  props.setProperty(dayKey, String(usedToday));
+  return out;
+}
+
+function noteLine_(f, time, stamp) {
+  var bits = [
+    'Web request ' + stamp + ': ' + f.venue + ', ' + f.city + '.',
+    f.contact + ', ' + f.email + (f.phone ? ', ' + f.phone : '') + '.',
+    'Start ' + (time || 'not given') + '.'
+  ];
+  if (f.eventType) bits.push(f.eventType + '.');
+  if (f.headcount) bits.push('Headcount ' + f.headcount + '.');
+  if (f.music) bits.push('Live music: ' + f.music + '.');
+  if (f.notes) bits.push('Notes: ' + f.notes.replace(/\s+/g, ' '));
+  return bits.join(' ');
+}
+
+// The sheet only accepts Midday, Afternoon or Evening in Time of Day.
+function timeOfDay_(t) {
+  var m = /^(\d{1,2}):(\d{2}) (AM|PM)$/.exec(t || '');
+  if (!m) return '';
+  var h = Number(m[1]) % 12 + (m[3] === 'PM' ? 12 : 0);
+  if (h < 13) return 'Midday';     // 10:00 AM to 12:30 PM
+  if (h < 17) return 'Afternoon';  // 1:00 PM to 4:30 PM
+  return 'Evening';                // 5:00 PM and later
+}
+
+function holdSummary_(f, dates) {
+  var h = f.held || { held: [], alsoAsked: [], capped: [] };
+  var lines = [];
+  if (h.held.length) lines.push('Marked Held on the calendar: ' + h.held.map(function (d) { return pretty_(d); }).join(', ') + '.');
+  if (h.alsoAsked.length) lines.push('Already Held, added to Notes: ' + h.alsoAsked.map(function (d) { return pretty_(d); }).join(', ') + '.');
+  if (h.capped.length) lines.push('NOT held, daily auto-hold limit reached: ' + h.capped.map(function (d) { return pretty_(d); }).join(', ') + '.');
+  return lines.length ? lines.join('\n') : 'No calendar changes.';
 }
 
 /* ───────────── Helpers ───────────── */
