@@ -15,6 +15,9 @@ var CONFIG = {
   CALENDAR_TAB: '2027 Calendar',
   REQUESTS_TAB: 'Requests',
   NOTIFY_TO: 'aaron@secondlinepleasure.club',
+  // Emails are sent as this address. It must be listed under Gmail Settings >
+  // Accounts > Send mail as, for the account that deploys the script.
+  SEND_AS: 'aaron@secondlinepleasure.club',
   SENDER_NAME: 'SLPC Date Requests',
   YEAR: 2027,
   FIRST_ROW: 2,
@@ -251,12 +254,9 @@ function sendNotice_(f, dates) {
     '',
     'Reply to this email to answer ' + f.contact + ' directly.'
   ];
-  MailApp.sendEmail({
-    to: CONFIG.NOTIFY_TO,
+  send_(CONFIG.NOTIFY_TO, 'Date request: ' + f.venue, lines.join('\n'), {
     replyTo: f.email,
-    name: CONFIG.SENDER_NAME,
-    subject: 'Date request: ' + f.venue,
-    body: lines.join('\n')
+    name: CONFIG.SENDER_NAME
   });
 }
 
@@ -291,13 +291,22 @@ function sendConfirmation_(f, dates) {
     'You got this because someone entered this address on our 2027 date request page.',
     'If that was not you, you can ignore it.'
   ];
-  MailApp.sendEmail({
-    to: f.email,
+  send_(f.email, 'We got your date request: ' + f.venue, lines.join('\n'), {
     replyTo: CONFIG.NOTIFY_TO,
-    name: 'Second Line Pleasure Club',
-    subject: 'We got your date request: ' + f.venue,
-    body: lines.join('\n')
+    name: 'Second Line Pleasure Club'
   });
+}
+
+// Sends as the SLPC alias when Gmail lists it as a send-as address.
+// If it is missing, sends from the account's main address rather than failing.
+function send_(to, subject, body, opts) {
+  var aliases = GmailApp.getAliases().map(function (a) { return a.toLowerCase(); });
+  if (aliases.indexOf(CONFIG.SEND_AS.toLowerCase()) >= 0) {
+    opts.from = CONFIG.SEND_AS;
+  } else {
+    console.warn(CONFIG.SEND_AS + ' is not a send-as alias. Sent from the main address instead.');
+  }
+  GmailApp.sendEmail(to, subject, body, opts);
 }
 
 /* ───────────── Helpers ───────────── */
@@ -331,6 +340,15 @@ function pretty_(iso, long) {
 /* ───────────── Manual checks (run from the editor) ───────────── */
 
 // Run once after pasting the code. Grants access and prints a sample of what the public sees.
+// Run to confirm Gmail lets this account send as the SLPC address.
+function testAlias() {
+  var aliases = GmailApp.getAliases();
+  var ok = aliases.map(function (a) { return a.toLowerCase(); }).indexOf(CONFIG.SEND_AS.toLowerCase()) >= 0;
+  console.log('Send-as aliases: ' + (aliases.join(', ') || 'none'));
+  console.log(ok ? 'Good. Emails will come from ' + CONFIG.SEND_AS + '.' :
+    'Not set up. Add ' + CONFIG.SEND_AS + ' in Gmail Settings > Accounts > Send mail as, then run this again.');
+}
+
 function testRead() {
   CacheService.getScriptCache().remove('cal');
   var cal = getCalendar();

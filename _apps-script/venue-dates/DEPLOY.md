@@ -10,26 +10,28 @@ Three files make up the Apps Script project. They sit in `_apps-script/`, which 
 
 ## Which Google account
 
-Do all of this signed in as **aaron@secondlinepleasure.club**. The app runs as whoever deploys it, so:
+aaron@secondlinepleasure.club is an alias, so you cannot sign in with it. Do all of this signed in as **your main Overtone Collective account**, the one the alias belongs to. The app runs as that account.
 
-- Request emails go to aaron@secondlinepleasure.club and are sent from that same account. They do not come from a gmail.com address.
-- Hitting Reply on a request email goes straight to the venue. The script sets their email as the reply-to address.
+- Request notices go to aaron@secondlinepleasure.club, which delivers to your Overtone inbox.
+- Both emails are sent **as aaron@secondlinepleasure.club**, so venues see the SLPC address. This needs the alias listed in Gmail for the Overtone account: open Gmail, then Settings (gear) > See all settings > **Accounts** > **Send mail as**. If aaron@secondlinepleasure.club is not listed, click **Add another email address** and add it. If it is still missing at send time, the script sends from the Overtone address instead of failing.
+- Hitting Reply on a request notice goes straight to the venue. Venues replying to their copy reach aaron@secondlinepleasure.club.
 
-If the sheet belongs to a different account, such as a gmail.com one, share it with aaron@secondlinepleasure.club as **Editor** first. Use the Share button. Never use "Anyone with the link" and never use "Publish to web". The sheet stays private. Only the script reads it.
+If the sheet belongs to a different account, share it with your Overtone account as **Editor** first. Use the Share button. Never use "Anyone with the link" and never use "Publish to web". The sheet stays private. Only the script reads it.
 
 ## Steps
 
-1. Open https://script.google.com as aaron@secondlinepleasure.club. Click **New project** and name it `SLPC 2027 Date Requests`.
+1. Open https://script.google.com signed in as your Overtone account. Click **New project** and name it `SLPC 2027 Date Requests`.
 2. Click the gear icon (Project Settings). Tick **Show "appsscript.json" manifest file in editor**.
 3. Back in the Editor:
    - Replace everything in `Code.gs` with this folder's `Code.gs`.
    - Open `appsscript.json` and replace it with this folder's `appsscript.json`.
    - Click **+** next to Files, choose **HTML** and name it `Index`. Paste in `Index.html`.
    - Save.
-4. Pick `testRead` from the function menu and click **Run**. Google asks for two permissions: see and edit spreadsheets, and send email as you. Allow them. The log shows 365 days and a count for each status.
+4. Pick `testRead` from the function menu and click **Run**. Google asks for two permissions: see and edit spreadsheets, and read, compose, send and delete email. Allow them. The Gmail one is broad because Google bundles sending as an alias into it. The code only ever sends the two request emails.
+   Then run `testAlias`. It should say emails will come from aaron@secondlinepleasure.club. If it says the alias is not set up, add it under Send mail as (see above) and run it again. The log shows 365 days and a count for each status.
 5. Run `testSubmit`. It adds a row marked "TEST Venue (delete me)" to a new **Requests** tab and sends two emails to aaron@secondlinepleasure.club: the request notice and the copy a venue would get. Check all three arrived, then delete the test row.
 6. Click **Deploy**, then **New deployment**. Choose type **Web app**.
-   - Execute as: **Me (aaron@secondlinepleasure.club)**
+   - Execute as: **Me (your Overtone address)**
    - Who has access: **Anyone**
    - Click **Deploy** and copy the **Web app URL**. It ends in `/exec`.
 7. In `venues.html`, replace `PASTE_WEB_APP_URL_HERE` with that URL. Commit and push. The page goes live at https://secondlinepleasure.club/venues.html.
@@ -44,7 +46,7 @@ After you change the code, open **Deploy**, then **Manage deployments**. Click t
 | Permission | Why |
 |---|---|
 | See, edit, create spreadsheets | Read Date and Status, and append to Requests. Google has no read-only scope that also allows appending. The code never writes to 2027 Calendar. |
-| Send email as you | One notice to aaron@secondlinepleasure.club per request, plus one confirmation to the venue. |
+| Read, compose, send and delete email (Gmail) | Needed to send as the SLPC alias. The code only sends one notice to aaron@secondlinepleasure.club per request, plus one confirmation to the venue. It reads only your list of send-as addresses. |
 
 "Anyone" on the deployment means anyone can load the page. It does not give anyone access to the sheet. Visitors only ever receive what `getCalendar()` and `submitRequest()` return.
 
