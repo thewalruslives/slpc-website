@@ -27,7 +27,10 @@ var CONFIG = {
   CACHE_SECONDS: 45,          // calendar refreshes within a minute of a sheet edit
   MAX_SUBMITS_PER_HOUR: 30,   // protects the daily mail quota from abuse
   MAX_DATES_PER_REQUEST: 15,
-  MAX_AUTO_HOLDS_PER_DAY: 40  // past this, requests still save but dates stay Open
+  MAX_AUTO_HOLDS_PER_DAY: 40, // past this, requests still save but dates stay Open
+  // Any event on this calendar blocks its day(s). Deleting the event reopens them.
+  AVAILABILITY_CAL: 'SLPC Availability Cal',
+  SYNC_TAG: '[Availability cal]'
 };
 
 var REQUEST_HEADERS = [
@@ -401,6 +404,92 @@ function holdSummary_(f, dates) {
   if (h.alsoAsked.length) lines.push('Already Held, added to Notes: ' + h.alsoAsked.map(function (d) { return pretty_(d); }).join(', ') + '.');
   if (h.capped.length) lines.push('NOT held, daily auto-hold limit reached: ' + h.capped.map(function (d) { return pretty_(d); }).join(', ') + '.');
   return lines.length ? lines.join('\n') : 'No calendar changes.';
+}
+
+/* ───────────── Availability calendar sync ───────────── */
+
+/**
+ * Reads 2027 events on the availability calendar.
+ *  - An Open date with an event becomes Blocked, and Notes gets a line
+ *    starting with SYNC_TAG and the event titles.
+ *  - A Blocked date that this sync blocked, with no event left, goes back to
+ *    Open and loses that line. Dates you blocked by hand are never reopened.
+ *  - Held and Confirmed dates are never changed.
+ * Runs every 15 minutes once installSync() has been run.
+ */
+function syncAvailability() {
+  var cals = CalendarApp.getCalendarsByName(CONFIG.AVAILABILITY_CAL);
+  if (!cals.length) throw new Error('No calendar named "' + CONFIG.AVAILABILITY_CAL + '" on this account.');
+  var tz = Session.getScriptTimeZone();
+  var start = new Date(CONFIG.YEAR, 0, 1);
+  var end = new Date(CONFIG.YEAR + 1, 0, 1);
+
+  var busy = {}; // iso -> [titles]
+  cals[0].getEvents(start, end).forEach(function (ev) {
+    var s, e;
+    if (ev.isAllDayEvent()) {
+      s = ev.getAllDayStartDate();
+      e = new Date(ev.getAllDayEndDate().getTime() - 1); // end date is exclusive
+    } else {
+      s = ev.getStartTime();
+      e = new Date(ev.getEndTime().getTime() - 1);
+    }
+    var d = new Date(s.getFullYear(), s.getMonth(), s.getDate());
+    var title = String(ev.getTitle() || 'Busy').trim();
+    for (var guard = 0; d <= e && guard < 400; guard++) {
+      var iso = Utilities.formatDate(d, tz, 'yyyy-MM-dd');
+      (busy[iso] = busy[iso] || []).indexOf(title) < 0 && busy[iso].push(title);
+      d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1);
+    }
+  });
+
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  var blocked = [], reopened = [];
+  try {
+    var sh = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID).getSheetByName(CONFIG.CALENDAR_TAB);
+    var n = CONFIG.LAST_ROW - CONFIG.FIRST_ROW + 1;
+    var colA = sh.getRange(CONFIG.FIRST_ROW, 1, n, 1).getValues();
+    var colD = sh.getRange(CONFIG.FIRST_ROW, 4, n, 1).getValues();
+    var colH = sh.getRange(CONFIG.FIRST_ROW, 8, n, 1).getValues();
+    for (var i = 0; i < n; i++) {
+      var iso = toIso_(colA[i][0], i, tz);
+      if (!iso) continue;
+      var row = CONFIG.FIRST_ROW + i;
+      var status = String(colD[i][0] || '').trim().toLowerCase();
+      var notes = String(colH[i][0] || '');
+      var lines = notes ? notes.split('\n') : [];
+      var untagged = lines.filter(function (l) { return l.indexOf(CONFIG.SYNC_TAG) !== 0; });
+      var wasSynced = untagged.length !== lines.length;
+
+      if (busy[iso] && status === 'open') {
+        untagged.push(CONFIG.SYNC_TAG + ' ' + busy[iso].join(', '));
+        sh.getRange(row, 4).setValue('Blocked');
+        sh.getRange(row, 8).setValue(safeCell_(untagged.join('\n')));
+        blocked.push(iso);
+      } else if (!busy[iso] && status === 'blocked' && wasSynced) {
+        sh.getRange(row, 4).setValue('Open');
+        sh.getRange(row, 8).setValue(safeCell_(untagged.join('\n')));
+        reopened.push(iso);
+      }
+    }
+  } finally {
+    lock.releaseLock();
+  }
+  if (blocked.length || reopened.length) CacheService.getScriptCache().remove('cal');
+  console.log('Availability sync. Days with events: ' + Object.keys(busy).length +
+    '. Blocked: ' + (blocked.join(', ') || 'none') + '. Reopened: ' + (reopened.join(', ') || 'none') + '.');
+  return { blocked: blocked, reopened: reopened };
+}
+
+// Run once from the editor. Sets syncAvailability to run every 15 minutes, then runs it now.
+function installSync() {
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'syncAvailability') ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger('syncAvailability').timeBased().everyMinutes(15).create();
+  console.log('Sync installed. It runs every 15 minutes.');
+  syncAvailability();
 }
 
 /* ───────────── Helpers ───────────── */

@@ -46,6 +46,8 @@ After you change the code, open **Deploy**, then **Manage deployments**. Click t
 | Permission | Why |
 |---|---|
 | See, edit, create spreadsheets | Read Date and Status, append to Requests, and mark requested Open dates as Held in 2027 Calendar. |
+| See your calendars (read only) | Read events on SLPC Availability Cal to block dates. |
+| Run while you are away (triggers) | Run the availability sync every 15 minutes. |
 | Read, compose, send and delete email (Gmail) | Needed to send as the SLPC alias. The code only sends one notice to aaron@secondlinepleasure.club per request, plus one confirmation to the venue. It reads only your list of send-as addresses. |
 
 "Anyone" on the deployment means anyone can load the page. It does not give anyone access to the sheet. Visitors only ever receive what `getCalendar()` and `submitRequest()` return.
@@ -68,3 +70,14 @@ After you change the code, open **Deploy**, then **Manage deployments**. Click t
 Requests hold their dates for you. To confirm a date, or to release a hold you do not want, change column D in 2027 Calendar by hand. When you release a hold, clear the Venue, Region and Notes cells too. Live pages show changes within a minute.
 
 To find holds made by the form, filter Notes for "Web request".
+
+## Availability calendar sync
+
+Any event on the Google Calendar named **SLPC Availability Cal** (on the account that runs the script) blocks its day in 2027 Calendar. All-day events block every day they cover. A timed event blocks the day it starts, plus the next day if it runs past midnight.
+
+- **Open** dates with an event become **Blocked**. Notes gets a line starting `[Availability cal]` with the event title.
+- Delete the event and the date goes back to **Open** at the next sync, and that Notes line is removed. Only dates the sync blocked are reopened. Dates you block by hand stay blocked.
+- **Held** and **Confirmed** dates are never changed, even if an event lands on them.
+
+**Turn it on once:** in the script editor, pick `installSync` from the function menu and click Run. Approve the new calendar and trigger permissions. It runs a sync right away, then every 15 minutes. The log lists what it blocked. To sync on demand, run `syncAvailability`. To check it is scheduled, click the alarm clock icon (Triggers) in the left sidebar.
+
