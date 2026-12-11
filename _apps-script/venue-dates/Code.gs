@@ -56,12 +56,42 @@ var MUSIC_OPTIONS = ['Yes', 'No', 'Could book some'];
 
 /* ───────────── Web app entry ───────────── */
 
-function doGet() {
+function doGet(e) {
+  // Data endpoint used by secondlinepleasure.club/venues.html.
+  if (e && e.parameter && e.parameter.action === 'calendar') {
+    try {
+      return json_({ ok: true, days: getCalendar() });
+    } catch (err) {
+      console.error('Calendar read failed: ' + err);
+      return json_({ ok: false, error: 'The calendar did not load.' });
+    }
+  }
+  // The script URL on its own still shows the full page.
   return HtmlService.createTemplateFromFile('Index')
     .evaluate()
     .setTitle('Request a 2027 Date | Second Line Pleasure Club')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1')
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+}
+
+// Submissions from secondlinepleasure.club/venues.html. The page sends JSON as
+// text/plain with no cookies, so visitors signed in to several Google accounts
+// never hit Google's account picker or its "unable to open the file" error.
+function doPost(e) {
+  try {
+    var raw = (e && e.postData && e.postData.contents) || '';
+    if (raw.length > 20000) return json_({ ok: false, error: 'That request is too long.' });
+    var body = JSON.parse(raw);
+    if (body && body.action === 'submit') return json_(submitRequest(body.form));
+    return json_({ ok: false, error: 'Unknown request.' });
+  } catch (err) {
+    console.error('Submit failed: ' + err);
+    return json_({ ok: false, error: 'That did not go through. Try again, or email ' + CONFIG.NOTIFY_TO + '.' });
+  }
+}
+
+function json_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
 }
 
 /* ───────────── Public read: date + status only ───────────── */
