@@ -542,10 +542,26 @@ function installSync() {
   ScriptApp.getProjectTriggers().forEach(function (t) {
     if (mine[t.getHandlerFunction()]) ScriptApp.deleteTrigger(t);
   });
-  ScriptApp.newTrigger('syncAll').timeBased().everyMinutes(15).create();
   ScriptApp.newTrigger('onSheetEdit').forSpreadsheet(CONFIG.SPREADSHEET_ID).onEdit().create();
-  ScriptApp.newTrigger('onCalendarChange').forUserCalendar(availabilityCal_().getId()).onEventUpdated().create();
-  console.log('Installed. Sheet edits and calendar changes sync within seconds, with a full check every 15 minutes.');
+
+  // Google sometimes refuses calendar triggers on a shared or secondary
+  // calendar. Try twice; if it still fails, check the calendar every 5
+  // minutes instead of every 15, so Calendar changes still land quickly.
+  var calId = availabilityCal_().getId();
+  var watching = false;
+  for (var attempt = 1; attempt <= 2 && !watching; attempt++) {
+    try {
+      ScriptApp.newTrigger('onCalendarChange').forUserCalendar(calId).onEventUpdated().create();
+      watching = true;
+    } catch (err) {
+      console.warn('Calendar trigger attempt ' + attempt + ' failed: ' + err);
+      if (attempt === 1) Utilities.sleep(5000);
+    }
+  }
+  ScriptApp.newTrigger('syncAll').timeBased().everyMinutes(watching ? 15 : 5).create();
+  console.log(watching
+    ? 'Installed. Sheet edits and calendar changes sync within seconds, with a full check every 15 minutes.'
+    : 'Installed without the calendar trigger. Sheet edits sync within seconds; calendar changes sync within 5 minutes.');
   syncAll();
 }
 
