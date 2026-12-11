@@ -46,18 +46,18 @@ After you change the code, open **Deploy**, then **Manage deployments**. Click t
 | Permission | Why |
 |---|---|
 | See, edit, create spreadsheets | Read Date and Status, append to Requests, and mark requested Open dates as Held in 2027 Calendar. |
-| See your calendars (read only) | Read events on SLPC Availability Cal to block dates. |
-| Run while you are away (triggers) | Run the availability sync every 15 minutes. |
+| See, edit, share and delete your calendars | Read events on SLPC Availability Cal to block dates, and create, move and delete the events for Confirmed dates. It only changes events it made itself. |
+| Run while you are away (triggers) | Run the sync every 15 minutes, and update confirmed events when you edit the sheet. |
 | Read, compose, send and delete email (Gmail) | Needed to send as the SLPC alias. The code only sends one notice to aaron@secondlinepleasure.club per request, plus one confirmation to the venue. It reads only your list of send-as addresses. |
 
 "Anyone" on the deployment means anyone can load the page. It does not give anyone access to the sheet. Visitors only ever receive what `getCalendar()` and `submitRequest()` return.
 
 ## How the requirements are met
 
-- **Date and status only.** `readCalendar_()` reads column A and column D in two separate calls and returns `{d, s}` pairs. Columns E to H are never read, so they cannot be in any response.
+- **Date and status only.** `readCalendar_()` reads column A and column D in two separate calls and returns `{d, s}` pairs. Columns E to I are never read, so they cannot be in any response.
 - **Requests auto-hold dates.** Before saving, `submitRequest()` re-reads the calendar and refuses dates that are no longer Open or Held. It appends the request to Requests, then for each date:
-  - **Open** becomes **Held**. Time of Day is filled from the start time (10:00 AM to 12:30 PM is Midday, 1:00 to 4:30 PM is Afternoon, 5:00 PM on is Evening, Flexible leaves it blank). Venue and Region are filled with the venue name and city if they are empty. Notes gets a line starting "Web request" with the contact, email, phone, start time, event type, headcount, live music and their notes.
-  - **Already Held** keeps its status, venue and time. Notes gets a line starting "Also requested."
+  - **Open** becomes **Held**. Time of Day is filled from the start time (10:00 AM to 12:30 PM is Midday, 1:00 to 4:30 PM is Afternoon, 5:00 PM on is Evening, Flexible leaves it blank). Venue and Region are filled with the venue name and city if they are empty. Notes gets a line starting "Web request" with the contact, email, phone, start time, event type, headcount, live music and their notes. Start Time (column I) gets the exact time they picked, or Flexible.
+  - **Already Held** keeps its status, venue and time. Notes gets a line starting "Also requested." with the later venue's time. Start Time is only filled if it was empty.
   - **Confirmed and Blocked** dates are never changed.
   - At most 40 dates a day are auto-held. Past that, requests still save and email you, but the dates stay Open, and the notice email says so.
 - **Within a minute.** The server caches the calendar for 45 seconds. Open pages refresh it every 60 seconds.
@@ -71,6 +71,20 @@ Requests hold their dates for you. To confirm a date, or to release a hold you d
 
 To find holds made by the form, filter Notes for "Web request".
 
+The **Start Time** column (I) holds the exact start time. The script added it the first time it ran, and added it to the Confirmed tab's list too. You can type a time there in any common form: `3:00 PM`, `3 pm`, `3:30PM` or `15:00`. A bare number from 1 to 7 is read as afternoon, so `4` means 4:00 PM.
+
+## Confirmed date events
+
+When a date's Status becomes **Confirmed**, an event appears on **SLPC Availability Cal** within a few seconds of your edit:
+
+- **Title:** `SLPC Boil: Venue (City)`, from the Venue and Region columns. **Location:** `Venue, City`. **Description:** the date's Notes.
+- **Time:** 3 hours from Start Time. If Start Time is blank or Flexible, it is an all-day event until you type a time, then it becomes a 3 hour event.
+- **It follows the sheet.** Change Start Time and the event moves (back to 3 hours long). Change Venue, Region or Notes and the title, location and description update, keeping any length you set in Calendar. Change Status to anything other than Confirmed and the event is deleted.
+- Edit the sheet, not the event. Changing the event's title or time in Calendar holds only until the sheet changes that row again.
+- These events never block dates in the availability sync, since the date is already Confirmed.
+
+Every 15 minutes the sync also checks this, so a change it missed (for example, if two edits landed at once) catches up by then. To run it on demand, pick `syncConfirmedEvents` and click Run.
+
 ## Availability calendar sync
 
 Any event on the Google Calendar named **SLPC Availability Cal** (on the account that runs the script) blocks its day in 2027 Calendar. All-day events block every day they cover. A timed event blocks the day it starts, plus the next day if it runs past midnight.
@@ -79,5 +93,5 @@ Any event on the Google Calendar named **SLPC Availability Cal** (on the account
 - Delete the event and the date goes back to **Open** at the next sync, and that Notes line is removed. Only dates the sync blocked are reopened. Dates you block by hand stay blocked.
 - **Held** and **Confirmed** dates are never changed, even if an event lands on them.
 
-**Turn it on once:** in the script editor, pick `installSync` from the function menu and click Run. Approve the new calendar and trigger permissions. It runs a sync right away, then every 15 minutes. The log lists what it blocked. To sync on demand, run `syncAvailability`. To check it is scheduled, click the alarm clock icon (Triggers) in the left sidebar.
+**Turn it on once:** in the script editor, pick `installSync` from the function menu and click Run. Approve the calendar and trigger permissions. It adds the Start Time column if it is missing, runs a sync right away, then every 15 minutes, and sets up the sheet edit trigger for confirmed events. The log lists what it blocked and which events it made. Run `installSync` again after any update that asks for new permissions. To sync on demand, run `syncAvailability`. To check it is scheduled, click the alarm clock icon (Triggers) in the left sidebar.
 

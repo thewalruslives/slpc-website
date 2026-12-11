@@ -8,8 +8,12 @@
  *    so they cannot reach the browser.
  *  - Submissions append to the "Requests" tab, and mark requested dates that
  *    are Open as Held on "2027 Calendar", filling in Time of Day, Venue,
- *    Region and Notes from the form. Confirmed and Blocked dates are never
- *    touched. A daily cap stops one visitor from holding the whole year.
+ *    Region, Notes and Start Time from the form. Confirmed and Blocked dates
+ *    are never touched. A daily cap stops one visitor from holding the year.
+ *  - Every Confirmed date gets an event on the availability calendar, titled
+ *    with the venue and city, 3 hours from its Start Time (all day if there is
+ *    no time). The event follows the sheet and is deleted if the date stops
+ *    being Confirmed.
  */
 
 var CONFIG = {
@@ -30,7 +34,10 @@ var CONFIG = {
   MAX_AUTO_HOLDS_PER_DAY: 40, // past this, requests still save but dates stay Open
   // Any event on this calendar blocks its day(s). Deleting the event reopens them.
   AVAILABILITY_CAL: 'SLPC Availability Cal',
-  SYNC_TAG: '[Availability cal]'
+  SYNC_TAG: '[Availability cal]',
+  START_COL: 9,       // column I, "Start Time"
+  EVENT_HOURS: 3,     // length of a confirmed event
+  EVENT_TAG: 'slpc'   // marks events this script made, so the sync never blocks on them
 };
 
 var REQUEST_HEADERS = [
@@ -113,7 +120,7 @@ function readCalendar_() {
   var sh = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID).getSheetByName(CONFIG.CALENDAR_TAB);
   if (!sh) throw new Error('Calendar tab not found');
   var n = CONFIG.LAST_ROW - CONFIG.FIRST_ROW + 1;
-  // Column A only, then column D only. Columns E to H are never touched.
+  // Column A only, then column D only. Columns E to I are never touched.
   var dates = sh.getRange(CONFIG.FIRST_ROW, 1, n, 1).getValues();
   var stats = sh.getRange(CONFIG.FIRST_ROW, 4, n, 1).getDisplayValues();
   var tz = Session.getScriptTimeZone();
@@ -359,7 +366,9 @@ function send_(to, subject, body, opts) {
  */
 function holdDates_(f, dates, times) {
   var out = { held: [], alsoAsked: [], capped: [] };
-  var sh = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID).getSheetByName(CONFIG.CALENDAR_TAB);
+  var ss = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID);
+  var sh = ss.getSheetByName(CONFIG.CALENDAR_TAB);
+  ensureStartColumn_(ss, sh);
   var n = CONFIG.LAST_ROW - CONFIG.FIRST_ROW + 1;
   var colA = sh.getRange(CONFIG.FIRST_ROW, 1, n, 1).getValues();
   var tz = Session.getScriptTimeZone();
@@ -377,7 +386,7 @@ function holdDates_(f, dates, times) {
   dates.forEach(function (d) {
     var row = rowOf[d];
     if (!row) return;
-    var range = sh.getRange(row, 4, 1, 5); // D Status, E Time of Day, F Venue, G Region, H Notes
+    var range = sh.getRange(row, 4, 1, 6); // D Status, E Time of Day, F Venue, G Region, H Notes, I Start Time
     var v = range.getValues()[0];
     var status = String(v[0] || '').trim().toLowerCase();
     var line = noteLine_(f, times[d], stamp);
@@ -390,12 +399,15 @@ function holdDates_(f, dates, times) {
         v[1] || tod,
         v[2] ? v[2] : safeCell_(f.venue),
         v[3] ? v[3] : safeCell_(f.city),
-        safeCell_(v[4] ? v[4] + '\n' + line : line)
+        safeCell_(v[4] ? v[4] + '\n' + line : line),
+        v[5] ? v[5] : times[d]
       ]]);
       usedToday++;
       out.held.push(d);
     } else if (status === 'held') {
       range.getCell(1, 5).setValue(safeCell_((v[4] ? v[4] + '\n' : '') + 'Also requested. ' + line));
+      // The first venue's time stays. Only fill Start Time if it is empty.
+      if (!v[5]) range.getCell(1, 6).setValue(times[d]);
       out.alsoAsked.push(d);
     }
   });
@@ -448,14 +460,14 @@ function holdSummary_(f, dates) {
  * Runs every 15 minutes once installSync() has been run.
  */
 function syncAvailability() {
-  var cals = CalendarApp.getCalendarsByName(CONFIG.AVAILABILITY_CAL);
-  if (!cals.length) throw new Error('No calendar named "' + CONFIG.AVAILABILITY_CAL + '" on this account.');
+  var cals = [availabilityCal_()];
   var tz = Session.getScriptTimeZone();
   var start = new Date(CONFIG.YEAR, 0, 1);
   var end = new Date(CONFIG.YEAR + 1, 0, 1);
 
   var busy = {}; // iso -> [titles]
   cals[0].getEvents(start, end).forEach(function (ev) {
+    if (isOurEvent_(ev)) return; // confirmed-date events made by this script
     var s, e;
     if (ev.isAllDayEvent()) {
       s = ev.getAllDayStartDate();
@@ -512,14 +524,190 @@ function syncAvailability() {
   return { blocked: blocked, reopened: reopened };
 }
 
-// Run once from the editor. Sets syncAvailability to run every 15 minutes, then runs it now.
-function installSync() {
-  ScriptApp.getProjectTriggers().forEach(function (t) {
-    if (t.getHandlerFunction() === 'syncAvailability') ScriptApp.deleteTrigger(t);
-  });
-  ScriptApp.newTrigger('syncAvailability').timeBased().everyMinutes(15).create();
-  console.log('Sync installed. It runs every 15 minutes.');
+// Every 15 minutes: confirmed events first, then blocked dates from the calendar.
+function syncAll() {
+  syncConfirmedEvents();
   syncAvailability();
+}
+
+// Run once from the editor. Adds the Start Time column if it is missing, sets
+// syncAll to run every 15 minutes and onSheetEdit to run on every sheet edit,
+// then runs a sync now.
+function installSync() {
+  var ss = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID);
+  ensureStartColumn_(ss, ss.getSheetByName(CONFIG.CALENDAR_TAB));
+  var mine = { syncAvailability: 1, syncAll: 1, onSheetEdit: 1 };
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (mine[t.getHandlerFunction()]) ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger('syncAll').timeBased().everyMinutes(15).create();
+  ScriptApp.newTrigger('onSheetEdit').forSpreadsheet(CONFIG.SPREADSHEET_ID).onEdit().create();
+  console.log('Installed. Sheet edits update confirmed events right away; the calendar is checked every 15 minutes.');
+  syncAll();
+}
+
+/* ───────────── Confirmed date events ───────────── */
+
+// Runs on every edit to the sheet. Only edits to Status through Start Time
+// on the 2027 Calendar tab do anything.
+function onSheetEdit(e) {
+  if (!e || !e.range) return;
+  if (e.range.getSheet().getName() !== CONFIG.CALENDAR_TAB) return;
+  if (e.range.getLastColumn() < 4 || e.range.getColumn() > CONFIG.START_COL) return;
+  if (e.range.getLastRow() < CONFIG.FIRST_ROW) return;
+  CacheService.getScriptCache().remove('cal'); // status changes show on the site sooner too
+  syncConfirmedEvents();
+}
+
+/**
+ * Makes the availability calendar match the sheet's Confirmed dates.
+ *  - Confirmed with no event: creates one. Title "SLPC Boil: Venue (City)",
+ *    location "Venue, City", Notes as the description. Starts at Start Time
+ *    and runs EVENT_HOURS. No usable time (blank or Flexible): all day.
+ *  - Confirmed with an event: updates only what changed in the sheet, so a
+ *    length you set in Calendar stays until the Start Time changes.
+ *  - Not Confirmed but has an event: deletes the event.
+ * The link between a date and its event is kept in Script Properties.
+ */
+function syncConfirmedEvents() {
+  var cal = availabilityCal_();
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) { console.warn('Busy, skipped. The next run will catch up.'); return; }
+  var made = [], changed = [], removed = [];
+  try {
+    var ss = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID);
+    var sh = ss.getSheetByName(CONFIG.CALENDAR_TAB);
+    var n = CONFIG.LAST_ROW - CONFIG.FIRST_ROW + 1;
+    var tz = Session.getScriptTimeZone();
+    var colA = sh.getRange(CONFIG.FIRST_ROW, 1, n, 1).getValues();
+    var width = Math.min(sh.getMaxColumns(), CONFIG.START_COL) - 3;
+    var rest = sh.getRange(CONFIG.FIRST_ROW, 4, n, width).getDisplayValues(); // D to I
+    var props = PropertiesService.getScriptProperties();
+
+    for (var i = 0; i < n; i++) {
+      var iso = toIso_(colA[i][0], i, tz);
+      if (!iso) continue;
+      var r = rest[i];
+      var key = 'ev:' + iso;
+      var stored = JSON.parse(props.getProperty(key) || 'null');
+      var ev = stored ? findEvent_(cal, stored.id) : null;
+
+      if (String(r[0]).trim().toLowerCase() !== 'confirmed') {
+        if (stored) {
+          if (ev) ev.deleteEvent();
+          props.deleteProperty(key);
+          removed.push(iso);
+        }
+        continue;
+      }
+
+      var want = eventFor_(iso, r[2], r[3], r[4], r[5]);
+      if (ev && stored.when === want.when) {
+        if (stored.info !== want.info) {
+          ev.setTitle(want.title);
+          ev.setLocation(want.location);
+          ev.setDescription(want.description);
+          changed.push(iso);
+        }
+      } else if (ev && !want.allDay && stored.allDay === false) {
+        ev.setTime(want.start, want.end);
+        ev.setTitle(want.title);
+        ev.setLocation(want.location);
+        ev.setDescription(want.description);
+        changed.push(iso);
+      } else {
+        if (ev) ev.deleteEvent(); // switching between all day and timed
+        var opts = { location: want.location, description: want.description };
+        ev = want.allDay ? cal.createAllDayEvent(want.title, want.start, opts)
+                         : cal.createEvent(want.title, want.start, want.end, opts);
+        ev.setTag(CONFIG.EVENT_TAG, 'confirmed');
+        (stored ? changed : made).push(iso);
+      }
+      props.setProperty(key, JSON.stringify({ id: ev.getId(), when: want.when, info: want.info, allDay: want.allDay }));
+    }
+  } finally {
+    lock.releaseLock();
+  }
+  console.log('Confirmed events. Created: ' + (made.join(', ') || 'none') + '. Updated: ' +
+    (changed.join(', ') || 'none') + '. Removed: ' + (removed.join(', ') || 'none') + '.');
+  return { made: made, changed: changed, removed: removed };
+}
+
+function eventFor_(iso, venue, city, notes, time) {
+  venue = String(venue || '').trim();
+  city = String(city || '').trim();
+  var p = iso.split('-');
+  var mins = parseTime_(time);
+  var start = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]),
+    mins === null ? 0 : Math.floor(mins / 60), mins === null ? 0 : mins % 60);
+  var title = 'SLPC Boil' + (venue ? ': ' + venue : ' (confirmed)') + (city ? ' (' + city + ')' : '');
+  var location = [venue, city].filter(String).join(', ');
+  var description = (String(notes || '').trim() ? String(notes).trim() + '\n\n' : '') +
+    'Made from the 2027 Calendar sheet. Change Status, Start Time, Venue or Region there and this event follows.';
+  return {
+    title: title, location: location, description: description,
+    allDay: mins === null,
+    start: start,
+    end: new Date(start.getTime() + CONFIG.EVENT_HOURS * 3600000),
+    when: mins === null ? 'allday' : String(mins),
+    info: JSON.stringify([title, location, description])
+  };
+}
+
+// Reads "3:00 PM", "3 pm", "3:30PM", "15:00" or "15:00:00". Without AM or PM,
+// 1 to 7 are taken as afternoon (1 means 1:00 PM). Anything else, including
+// Flexible or blank, returns null.
+function parseTime_(t) {
+  var m = /^(\d{1,2})(?::(\d{2}))?(?::\d{2})?\s*([ap])?\.?m?\.?$/i.exec(String(t || '').trim());
+  if (!m) return null;
+  var h = Number(m[1]), mm = Number(m[2] || 0);
+  if (mm > 59) return null;
+  if (m[3]) {
+    if (h < 1 || h > 12) return null;
+    h = h % 12 + (m[3].toLowerCase() === 'p' ? 12 : 0);
+  } else {
+    if (h > 23) return null;
+    if (h >= 1 && h <= 7) h += 12;
+  }
+  return h * 60 + mm;
+}
+
+function findEvent_(cal, id) {
+  try { return cal.getEventById(id); } catch (err) { return null; }
+}
+
+function isOurEvent_(ev) {
+  try { return ev.getTag(CONFIG.EVENT_TAG) === 'confirmed'; } catch (err) { return false; }
+}
+
+function availabilityCal_() {
+  var cals = CalendarApp.getCalendarsByName(CONFIG.AVAILABILITY_CAL);
+  if (!cals.length) throw new Error('No calendar named "' + CONFIG.AVAILABILITY_CAL + '" on this account.');
+  return cals[0];
+}
+
+/**
+ * Adds column I "Start Time" to the 2027 Calendar tab if it is not there,
+ * styled like the Notes header and kept as plain text. Also adds it to the
+ * Confirmed tab's list, if that tab still has its original formula.
+ */
+function ensureStartColumn_(ss, sh) {
+  if (sh.getMaxColumns() < CONFIG.START_COL) {
+    sh.insertColumnsAfter(sh.getMaxColumns(), CONFIG.START_COL - sh.getMaxColumns());
+  }
+  var head = sh.getRange(1, CONFIG.START_COL);
+  if (String(head.getValue()).trim()) return;
+  sh.getRange(1, 8).copyTo(head, { formatOnly: true });
+  head.setValue('Start Time');
+  sh.getRange(CONFIG.FIRST_ROW, CONFIG.START_COL, CONFIG.LAST_ROW - CONFIG.FIRST_ROW + 1, 1).setNumberFormat('@');
+
+  var conf = ss.getSheetByName('Confirmed');
+  if (!conf) return;
+  var f = conf.getRange('A2').getFormula();
+  if (f.indexOf("A2:H366") < 0 || f.indexOf('select A,B,D,E,F,G,H') < 0) return;
+  conf.getRange('A2').setFormula(f.replace('A2:H366', 'A2:I366').replace('select A,B,D,E,F,G,H', 'select A,B,D,E,I,F,G,H'));
+  conf.getRange(1, 1, 1, 8).setValues([['Date', 'Day', 'Status', 'Time of Day', 'Start Time', 'Venue', 'Region', 'Notes']]);
+  conf.getRange(1, 7).copyTo(conf.getRange(1, 8), { formatOnly: true });
 }
 
 /* ───────────── Helpers ───────────── */
