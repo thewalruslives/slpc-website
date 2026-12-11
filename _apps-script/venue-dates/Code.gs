@@ -57,7 +57,7 @@ var MUSIC_OPTIONS = ['Yes', 'No', 'Could book some'];
 /* ───────────── Web app entry ───────────── */
 
 function doGet(e) {
-  // Data endpoint used by secondlinepleasure.club/venues.html.
+  // Data endpoint used by secondlinepleasure.club/book-a-boil.html.
   if (e && e.parameter && e.parameter.action === 'calendar') {
     try {
       return json_({ ok: true, days: getCalendar() });
@@ -74,7 +74,7 @@ function doGet(e) {
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
 }
 
-// Submissions from secondlinepleasure.club/venues.html. The page sends JSON as
+// Submissions from secondlinepleasure.club/book-a-boil.html. The page sends JSON as
 // text/plain with no cookies, so visitors signed in to several Google accounts
 // never hit Google's account picker or its "unable to open the file" error.
 function doPost(e) {

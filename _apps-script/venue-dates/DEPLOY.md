@@ -6,7 +6,7 @@ Three files make up the Apps Script project. They sit in `_apps-script/`, which 
 - `Index.html`: the page venues see.
 - `appsscript.json`: time zone, permissions and web app settings.
 
-`venues.html` at the site root is the public page on secondlinepleasure.club. It wraps the app.
+`book-a-boil.html` at the site root is the public page on secondlinepleasure.club. It wraps the app.
 
 ## Which Google account
 
@@ -34,12 +34,12 @@ If the sheet belongs to a different account, share it with your Overtone account
    - Execute as: **Me (your Overtone address)**
    - Who has access: **Anyone**
    - Click **Deploy** and copy the **Web app URL**. It ends in `/exec`.
-7. In `venues.html`, replace `PASTE_WEB_APP_URL_HERE` with that URL. Commit and push. The page goes live at https://secondlinepleasure.club/venues.html.
+7. In `book-a-boil.html`, replace `PASTE_WEB_APP_URL_HERE` with that URL. Commit and push. The page goes live at https://secondlinepleasure.club/book-a-boil.html.
 8. On your phone, open that page, pick two dates and send a real request. Check the Requests tab and your inbox.
 
 ## Updating later
 
-After you change the code, open **Deploy**, then **Manage deployments**. Click the pencil and set **Version** to **New version**, then Deploy. That keeps the same URL. Choosing New deployment instead creates a new URL, and you would have to paste it into `venues.html` again.
+After you change the code, open **Deploy**, then **Manage deployments**. Click the pencil and set **Version** to **New version**, then Deploy. That keeps the same URL. Choosing New deployment instead creates a new URL, and you would have to paste it into `book-a-boil.html` again.
 
 ## What each permission covers
 
