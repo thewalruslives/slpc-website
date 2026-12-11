@@ -13,7 +13,9 @@
  *  - Every Confirmed date gets an event on the availability calendar, titled
  *    with the venue and city, 3 hours from its Start Time (all day if there is
  *    no time). The event follows the sheet and is deleted if the date stops
- *    being Confirmed.
+ *    being Confirmed. Moving the event in Google Calendar updates the sheet:
+ *    a new time rewrites Start Time, and a new day moves the booking there
+ *    if that day is Open (otherwise the event goes back).
  */
 
 var CONFIG = {
@@ -536,17 +538,23 @@ function syncAll() {
 function installSync() {
   var ss = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID);
   ensureStartColumn_(ss, ss.getSheetByName(CONFIG.CALENDAR_TAB));
-  var mine = { syncAvailability: 1, syncAll: 1, onSheetEdit: 1 };
+  var mine = { syncAvailability: 1, syncAll: 1, onSheetEdit: 1, onCalendarChange: 1 };
   ScriptApp.getProjectTriggers().forEach(function (t) {
     if (mine[t.getHandlerFunction()]) ScriptApp.deleteTrigger(t);
   });
   ScriptApp.newTrigger('syncAll').timeBased().everyMinutes(15).create();
   ScriptApp.newTrigger('onSheetEdit').forSpreadsheet(CONFIG.SPREADSHEET_ID).onEdit().create();
-  console.log('Installed. Sheet edits update confirmed events right away; the calendar is checked every 15 minutes.');
+  ScriptApp.newTrigger('onCalendarChange').forUserCalendar(availabilityCal_().getId()).onEventUpdated().create();
+  console.log('Installed. Sheet edits and calendar changes sync within seconds, with a full check every 15 minutes.');
   syncAll();
 }
 
 /* ───────────── Confirmed date events ───────────── */
+
+// Runs whenever an event on SLPC Availability Cal is added, changed or deleted.
+function onCalendarChange() {
+  syncAll();
+}
 
 // Runs on every edit to the sheet. Only edits to Status through Start Time
 // on the 2027 Calendar tab do anything.
@@ -583,9 +591,14 @@ function syncConfirmedEvents() {
     var width = Math.min(sh.getMaxColumns(), CONFIG.START_COL) - 3;
     var rest = sh.getRange(CONFIG.FIRST_ROW, 4, n, width).getDisplayValues(); // D to I
     var props = PropertiesService.getScriptProperties();
+    var isos = colA.map(function (a, i) { return toIso_(a[0], i, tz); });
+    if (width < 6) rest = rest.map(function (x) { return x.concat(['', '', '', '', '', '']).slice(0, 6); });
+
+    var moves = readCalendarMoves_(sh, cal, isos, rest, props, tz);
+    if (moves.length) CacheService.getScriptCache().remove('cal');
 
     for (var i = 0; i < n; i++) {
-      var iso = toIso_(colA[i][0], i, tz);
+      var iso = isos[i];
       if (!iso) continue;
       var r = rest[i];
       var key = 'ev:' + iso;
@@ -628,9 +641,100 @@ function syncConfirmedEvents() {
   } finally {
     lock.releaseLock();
   }
-  console.log('Confirmed events. Created: ' + (made.join(', ') || 'none') + '. Updated: ' +
-    (changed.join(', ') || 'none') + '. Removed: ' + (removed.join(', ') || 'none') + '.');
-  return { made: made, changed: changed, removed: removed };
+  console.log('Confirmed events. From Calendar: ' + (moves.join('; ') || 'none') + '. Created: ' + (made.join(', ') || 'none') +
+    '. Updated: ' + (changed.join(', ') || 'none') + '. Removed: ' + (removed.join(', ') || 'none') + '.');
+  return { moves: moves, made: made, changed: changed, removed: removed };
+}
+
+/**
+ * Calendar to sheet. For each Confirmed date whose event was moved in Google
+ * Calendar since the last sync:
+ *  - Same day: Start Time and Time of Day take the event's new time (blank
+ *    if it was made all day).
+ *  - Another day that is Open: that day becomes Confirmed with this row's
+ *    Venue, Region, Notes and the new time, and the old day goes back to Open
+ *    with its cells cleared.
+ *  - Another day that is not Open, or outside 2027: the event goes back to
+ *    where the sheet has it, and Notes says why.
+ * Updates rest (D to I) in memory so the sheet-to-calendar pass that follows
+ * sees the new values. Returns lines for the log.
+ */
+function readCalendarMoves_(sh, cal, isos, rest, props, tz) {
+  var log = [];
+  var idxOf = {};
+  isos.forEach(function (iso, i) { if (iso) idxOf[iso] = i; });
+  var stamp = Utilities.formatDate(new Date(), tz, 'MMM d');
+
+  isos.forEach(function (iso, i) {
+    if (!iso || String(rest[i][0]).trim().toLowerCase() !== 'confirmed') return;
+    var stored = JSON.parse(props.getProperty('ev:' + iso) || 'null');
+    if (!stored) return;
+    var ev = findEvent_(cal, stored.id);
+    if (!ev) return;
+
+    var allDay = ev.isAllDayEvent();
+    var startAt = allDay ? ev.getAllDayStartDate() : ev.getStartTime();
+    var newIso = Utilities.formatDate(startAt, tz, 'yyyy-MM-dd');
+    var newWhen = allDay ? 'allday' : String(Number(Utilities.formatDate(startAt, tz, 'H')) * 60 + Number(Utilities.formatDate(startAt, tz, 'm')));
+    if (newIso === iso && newWhen === stored.when) return; // not moved
+
+    var newTime = allDay ? '' : timeLabel_(Number(newWhen));
+    var row = CONFIG.FIRST_ROW + i;
+
+    if (newIso === iso) {
+      rest[i][1] = timeOfDay_(newTime);
+      rest[i][5] = newTime;
+      sh.getRange(row, 5).setValue(rest[i][1]);
+      sh.getRange(row, CONFIG.START_COL).setValue(newTime);
+      props.setProperty('ev:' + iso, JSON.stringify({ id: stored.id, when: newWhen, info: stored.info, allDay: allDay }));
+      log.push(iso + ' time now ' + (newTime || 'all day'));
+      return;
+    }
+
+    var j = idxOf[newIso];
+    var target = j === undefined ? '' : String(rest[j][0]).trim().toLowerCase();
+    if (target !== 'open') {
+      // Put the event back where the sheet has it.
+      if (stored.allDay) {
+        var p = iso.split('-');
+        ev.setAllDayDate(new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2])));
+      } else {
+        var back = eventFor_(iso, '', '', '', timeLabel_(Number(stored.when)));
+        var len = allDay ? CONFIG.EVENT_HOURS * 3600000 : ev.getEndTime().getTime() - ev.getStartTime().getTime();
+        ev.setTime(back.start, new Date(back.start.getTime() + len));
+      }
+      var why = j === undefined ? 'it is not in 2027' : 'that date is ' + (rest[j][0] || 'not available');
+      rest[i][4] = (rest[i][4] ? rest[i][4] + '\n' : '') + 'Calendar move to ' + pretty_(newIso) + ' undone ' + stamp + ': ' + why + '.';
+      sh.getRange(row, 8).setValue(safeCell_(rest[i][4]));
+      log.push(iso + ' move to ' + newIso + ' undone (' + why + ')');
+      return;
+    }
+
+    // Move the booking to the new day.
+    var moved = [
+      'Confirmed',
+      timeOfDay_(newTime),
+      rest[i][2],
+      rest[i][3],
+      (rest[j][4] ? rest[j][4] + '\n' : '') + rest[i][4] + (rest[i][4] ? '\n' : '') +
+        'Moved from ' + pretty_(iso) + ' in Google Calendar ' + stamp + '.',
+      newTime
+    ];
+    rest[j] = moved;
+    rest[i] = ['Open', '', '', '', '', ''];
+    sh.getRange(CONFIG.FIRST_ROW + j, 4, 1, 6).setValues([moved.map(safeCell_)]);
+    sh.getRange(row, 4, 1, 6).setValues([rest[i]]);
+    props.deleteProperty('ev:' + iso);
+    props.setProperty('ev:' + newIso, JSON.stringify({ id: stored.id, when: newWhen, info: stored.info, allDay: allDay }));
+    log.push(iso + ' moved to ' + newIso + (newTime ? ' at ' + newTime : ''));
+  });
+  return log;
+}
+
+// 930 -> "3:30 PM"
+function timeLabel_(mins) {
+  var h = Math.floor(mins / 60), m = mins % 60;
+  return ((h + 11) % 12 + 1) + ':' + (m < 10 ? '0' : '') + m + ' ' + (h < 12 ? 'AM' : 'PM');
 }
 
 function eventFor_(iso, venue, city, notes, time) {
@@ -643,7 +747,7 @@ function eventFor_(iso, venue, city, notes, time) {
   var title = 'SLPC Boil' + (venue ? ': ' + venue : ' (confirmed)') + (city ? ' (' + city + ')' : '');
   var location = [venue, city].filter(String).join(', ');
   var description = (String(notes || '').trim() ? String(notes).trim() + '\n\n' : '') +
-    'Made from the 2027 Calendar sheet. Change Status, Start Time, Venue or Region there and this event follows.';
+    'Linked to the 2027 Calendar sheet. Moving this event updates Start Time there, and moving it to an Open day moves the booking. Change Venue, Region or Notes in the sheet.';
   return {
     title: title, location: location, description: description,
     allDay: mins === null,

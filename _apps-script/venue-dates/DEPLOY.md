@@ -47,7 +47,7 @@ After you change the code, open **Deploy**, then **Manage deployments**. Click t
 |---|---|
 | See, edit, create spreadsheets | Read Date and Status, append to Requests, and mark requested Open dates as Held in 2027 Calendar. |
 | See, edit, share and delete your calendars | Read events on SLPC Availability Cal to block dates, and create, move and delete the events for Confirmed dates. It only changes events it made itself. |
-| Run while you are away (triggers) | Run the sync every 15 minutes, and update confirmed events when you edit the sheet. |
+| Run while you are away (triggers) | Run the sync every 15 minutes, and react when you edit the sheet or change SLPC Availability Cal. |
 | Read, compose, send and delete email (Gmail) | Needed to send as the SLPC alias. The code only sends one notice to aaron@secondlinepleasure.club per request, plus one confirmation to the venue. It reads only your list of send-as addresses. |
 
 "Anyone" on the deployment means anyone can load the page. It does not give anyone access to the sheet. Visitors only ever receive what `getCalendar()` and `submitRequest()` return.
@@ -80,10 +80,14 @@ When a date's Status becomes **Confirmed**, an event appears on **SLPC Availabil
 - **Title:** `SLPC Boil: Venue (City)`, from the Venue and Region columns. **Location:** `Venue, City`. **Description:** the date's Notes.
 - **Time:** 3 hours from Start Time. If Start Time is blank or Flexible, it is an all-day event until you type a time, then it becomes a 3 hour event.
 - **It follows the sheet.** Change Start Time and the event moves (back to 3 hours long). Change Venue, Region or Notes and the title, location and description update, keeping any length you set in Calendar. Change Status to anything other than Confirmed and the event is deleted.
-- Edit the sheet, not the event. Changing the event's title or time in Calendar holds only until the sheet changes that row again.
+- **Moving the event in Google Calendar updates the sheet**, within a few seconds:
+  - **Same day, new time:** Start Time and Time of Day change to match. Make it all day and Start Time is cleared.
+  - **Different day that is Open:** the booking moves. The new day becomes Confirmed with the Venue, Region, Notes and new time, and Notes gets a "Moved from" line. The old day goes back to Open with its cells cleared.
+  - **Different day that is Held, Confirmed or Blocked, or outside 2027:** the event goes back to its original day and time, and Notes says why.
+- Change the title or location in the sheet (Venue, Region), not in Calendar. Calendar edits to those are overwritten the next time that row changes.
 - These events never block dates in the availability sync, since the date is already Confirmed.
 
-Every 15 minutes the sync also checks this, so a change it missed (for example, if two edits landed at once) catches up by then. To run it on demand, pick `syncConfirmedEvents` and click Run.
+Every 15 minutes the sync also checks all of this, so anything it missed catches up by then. To run it on demand, pick `syncConfirmedEvents` and click Run.
 
 ## Availability calendar sync
 
@@ -93,5 +97,5 @@ Any event on the Google Calendar named **SLPC Availability Cal** (on the account
 - Delete the event and the date goes back to **Open** at the next sync, and that Notes line is removed. Only dates the sync blocked are reopened. Dates you block by hand stay blocked.
 - **Held** and **Confirmed** dates are never changed, even if an event lands on them.
 
-**Turn it on once:** in the script editor, pick `installSync` from the function menu and click Run. Approve the calendar and trigger permissions. It adds the Start Time column if it is missing, runs a sync right away, then every 15 minutes, and sets up the sheet edit trigger for confirmed events. The log lists what it blocked and which events it made. Run `installSync` again after any update that asks for new permissions. To sync on demand, run `syncAvailability`. To check it is scheduled, click the alarm clock icon (Triggers) in the left sidebar.
+**Turn it on once:** in the script editor, pick `installSync` from the function menu and click Run. Approve the calendar and trigger permissions. It adds the Start Time column if it is missing, runs a sync right away, then every 15 minutes, and sets up the triggers that react to sheet edits and calendar changes within seconds. The log lists what it blocked and which events it made. Run `installSync` again after any update that asks for new permissions. To sync on demand, run `syncAvailability`. To check it is scheduled, click the alarm clock icon (Triggers) in the left sidebar.
 
