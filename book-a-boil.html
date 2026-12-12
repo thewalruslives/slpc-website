@@ -105,6 +105,8 @@
     .month h3 { font-family: 'Cinzel', serif; font-weight: 600; font-size: 0.95rem; letter-spacing: 0.12em; color: var(--bone); margin-bottom: 0.5rem; }
     .grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
     .dow { font-family: 'Cinzel', serif; font-size: 0.62rem; letter-spacing: 0.08em; text-align: center; color: var(--fog); padding-bottom: 2px; }
+    .dow.weekend { color: rgba(200,149,74,0.8); background: rgba(200,149,74,0.09); border-radius: 3px; }
+    .day.weekend:not(.Open):not(.Held):not(.Confirmed) { background: rgba(200,149,74,0.06); }
     .day {
       aspect-ratio: 1 / 1; min-height: 40px; border: 0; border-radius: 4px;
       font: 500 0.95rem 'EB Garamond', Georgia, serif; display: flex; align-items: center; justify-content: center;
@@ -343,7 +345,7 @@
     var html = '';
     for (var m = 0; m < 12; m++) {
       html += '<section class="month"><h3>' + MONTHS[m] + ' ' + year + '</h3><div class="grid">';
-      DOW.forEach(function (d) { html += '<div class="dow">' + d + '</div>'; });
+      DOW.forEach(function (d) { var we = (d === 'Sat' || d === 'Sun') ? ' weekend' : ''; html += '<div class="dow' + we + '">' + d + '</div>'; });
       var first = new Date(year, m, 1);
       var lead = (first.getDay() + 6) % 7; // Monday first
       for (var i = 0; i < lead; i++) html += '<div></div>';
@@ -353,8 +355,10 @@
         var s = status[k] || 'Blocked';
         var cls = isPast(k) ? 'Past' : s;
         var can = requestable(k);
+        var dow = new Date(year, m, d).getDay();
+        var we = (dow === 0 || dow === 6) ? ' weekend' : '';
         var label = pretty(k) + '. ' + (cls === 'Held' ? 'Being worked out, ask anyway' : cls === 'Confirmed' ? 'Booked' : cls === 'Open' ? 'Open' : 'Not available') + (selected[k] ? '. Selected' : '');
-        html += '<button type="button" class="day ' + cls + (selected[k] ? ' selected' : '') + '" data-d="' + k + '"' +
+        html += '<button type="button" class="day ' + cls + we + (selected[k] ? ' selected' : '') + '" data-d="' + k + '"' +
           (can ? '' : ' disabled') + ' aria-pressed="' + (!!selected[k]) + '" aria-label="' + label + '"' +
           (cls === 'Held' ? ' title="Being worked out, ask anyway"' : '') + '>' + d + '</button>';
       }
