@@ -55,7 +55,8 @@ After you change the code, open **Deploy**, then **Manage deployments**. Click t
 ## How the requirements are met
 
 - **Date and status only.** `readCalendar_()` reads column A and column D in two separate calls and returns `{d, s}` pairs. Columns E to I are never read, so they cannot be in any response.
-- **Requests auto-hold dates.** Before saving, `submitRequest()` re-reads the calendar and refuses dates that are no longer Open or Held. It appends the request to Requests, then for each date:
+- **Private party requests never hold a date.** The page asks who the boil is for. Party requests save to Requests (Request Type says "Private party", with Company and Location) and send both emails, but 2027 Calendar is not touched. To approve one, set the date's Status to Held or Confirmed and fill in Venue (the occasion), Region and Start Time. The Confirmed event uses those cells.
+- **Venue requests auto-hold dates.** Before saving, `submitRequest()` re-reads the calendar and refuses dates that are no longer Open or Held. It appends the request to Requests, then for each date:
   - **Open** becomes **Held**. Time of Day is filled from the start time (10:00 AM to 12:30 PM is Midday, 1:00 to 4:30 PM is Afternoon, 5:00 PM on is Evening, Flexible leaves it blank). Venue and Region are filled with the venue name and city if they are empty. Notes gets a line starting "Web request" with the contact, email, phone, start time, event type, headcount, live music and their notes. Start Time (column I) gets the exact time they picked, or Flexible.
   - **Already Held** keeps its status, venue and time. Notes gets a line starting "Also requested." with the later venue's time. Start Time is only filled if it was empty.
   - **Confirmed and Blocked** dates are never changed.

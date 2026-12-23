@@ -6,7 +6,9 @@
  *  - Only columns A (Date) and D (Status) of "2027 Calendar" are ever read
  *    for the public. Columns F, G, H (Venue, Region, Notes) are never read,
  *    so they cannot reach the browser.
- *  - Submissions append to the "Requests" tab, and mark requested dates that
+ *  - Private party requests only append to "Requests" and send email. They
+ *    never change "2027 Calendar". You mark the date once you approve it.
+ *  - Venue submissions append to the "Requests" tab, and mark requested dates that
  *    are Open as Held on "2027 Calendar", filling in Time of Day, Venue,
  *    Region, Notes and Start Time from the form. Confirmed and Blocked dates
  *    are never touched. A daily cap stops one visitor from holding the year.
@@ -45,7 +47,9 @@ var CONFIG = {
 var REQUEST_HEADERS = [
   'Submitted At', 'Venue', 'Contact Name', 'Email', 'Phone', 'City',
   'Requested Dates', 'Start Times', 'Event Type', 'Headcount', 'Has Music',
-  'Notes', 'Status'
+  'Notes', 'Status',
+  // Added later. Kept at the end so rows already in the tab stay lined up.
+  'Request Type', 'Company', 'Location'
 ];
 
 var VALID_STATUS = { Open: 1, Blocked: 1, Held: 1, Confirmed: 1 };
@@ -61,7 +65,7 @@ var START_TIMES = (function () {
   return out;
 })();
 var EVENT_OPTIONS = ['Crawfish boil', 'Crab party', 'Block party', 'Not sure yet'];
-var MUSIC_OPTIONS = ['Yes', 'No', 'Could book some'];
+var MUSIC_OPTIONS = ['Yes', 'No', 'Could book some', 'Not sure yet'];
 
 /* ───────────── Web app entry ───────────── */
 
@@ -168,10 +172,15 @@ function submitRequest(form) {
     music: pick_(form.music, MUSIC_OPTIONS),
     notes: clean_(form.notes, 3000)
   };
+  // Anything other than 'party' is a venue. For a party, f.venue holds the
+  // occasion, such as "Graduation party".
+  f.party = form.kind === 'party';
+  f.company = f.party ? clean_(form.company, 200) : '';
+  f.location = f.party ? clean_(form.location, 200) : '';
 
   var missing = [];
-  if (!f.venue) missing.push('Venue name');
-  if (!f.contact) missing.push('Your name and role');
+  if (!f.venue) missing.push(f.party ? 'The occasion' : 'Venue name');
+  if (!f.contact) missing.push(f.party ? 'Your name' : 'Your name and role');
   if (!f.email) missing.push('Email');
   if (!f.city) missing.push('City');
   if (missing.length) return { ok: false, error: 'Please fill in: ' + missing.join(', ') + '.' };
@@ -230,11 +239,14 @@ function submitRequest(form) {
     var startTimes = wanted.map(function (d) { return pretty_(d) + ': ' + times[d]; }).join('; ');
     sh.appendRow([
       new Date(), f.venue, f.contact, f.email, f.phone, f.city, prettyDates,
-      startTimes, f.eventType, f.headcount, f.music, f.notes, 'New'
+      startTimes, f.eventType, f.headcount, f.music, f.notes, 'New',
+      f.party ? 'Private party' : 'Venue', f.company, f.location
     ].map(safeCell_));
     cache.put(hourKey, String(count + 1), 3600);
-    f.held = holdDates_(f, wanted, times);
-    cache.remove('cal'); // show the new holds on the page right away
+    if (!f.party) {
+      f.held = holdDates_(f, wanted, times);
+      cache.remove('cal'); // show the new holds on the page right away
+    }
   } finally {
     lock.releaseLock();
   }
@@ -273,20 +285,27 @@ function requestsSheet_() {
   } else if (sh.getLastRow() === 0) {
     sh.getRange(1, 1, 1, REQUEST_HEADERS.length).setValues([REQUEST_HEADERS]).setFontWeight('bold');
     sh.setFrozenRows(1);
+  } else if (!sh.getRange(1, 14).getValue()) {
+    sh.getRange(1, 14, 1, 3).setValues([REQUEST_HEADERS.slice(13)]).setFontWeight('bold');
   }
   return sh;
 }
 
 function sendNotice_(f, dates) {
   var lines = [
-    'New date request from the 2027 calendar page.',
+    f.party ? 'New PRIVATE PARTY request from the 2027 calendar page.' : 'New VENUE request from the 2027 calendar page.',
+    'They were told you will reach out within 48 hours.',
     '',
     'REQUESTED DATES AND START TIMES',
     dates.map(function (d) { return '  ' + dateLine_(d, f.times[d], true); }).join('\n'),
     '',
     holdSummary_(f, dates),
     '',
-    'Venue:            ' + f.venue,
+    (f.party ? 'Occasion:         ' : 'Venue:            ') + f.venue
+  ].concat(f.party ? [
+    'Company:          ' + (f.company || 'not given'),
+    'Location:         ' + (f.location || 'not given')
+  ] : [], [
     'Contact:          ' + f.contact,
     'Email:            ' + f.email,
     'Phone:            ' + (f.phone || 'not given'),
@@ -302,8 +321,8 @@ function sendNotice_(f, dates) {
     'https://docs.google.com/spreadsheets/d/' + CONFIG.SPREADSHEET_ID + '/edit',
     '',
     'Reply to this email to answer ' + f.contact + ' directly.'
-  ];
-  send_(CONFIG.NOTIFY_TO, 'Date request: ' + f.venue, lines.join('\n'), {
+  ]);
+  send_(CONFIG.NOTIFY_TO, (f.party ? 'Private party request: ' : 'Venue date request: ') + f.venue, lines.join('\n'), {
     replyTo: f.email,
     name: CONFIG.SENDER_NAME
   });
@@ -316,19 +335,29 @@ function sendConfirmation_(f, dates) {
   var lines = [
     'Hi ' + first + ',',
     '',
-    'Thanks for asking about a Second Line Pleasure Club date at ' + f.venue + '. We have your request.',
+    f.party
+      ? 'Thanks for asking Second Line Pleasure Club about a private boil. We have your request.'
+      : 'Thanks for asking about a Second Line Pleasure Club date at ' + f.venue + '. We have your request.',
     '',
     'You asked about:',
     dates.map(function (d) { return '  ' + dateLine_(d, f.times[d], true); }).join('\n'),
     '',
-    'What you told us:',
+    'What you told us:'
+  ].concat(f.party ? [
+    '  Occasion: ' + f.venue,
+    '  Company: ' + (f.company || 'not given'),
+    '  Location: ' + (f.location || 'not given')
+  ] : [], [
     '  City: ' + f.city,
     '  Event type: ' + (f.eventType || 'not given'),
     '  Headcount: ' + (f.headcount || 'not given'),
     '  Live music: ' + (f.music || 'not given'),
     '',
-    'This is a request, not a booking. A date is yours once we confirm it with you directly.',
-    'Aaron will be in touch. If anything changes on your end, reply to this email.',
+    'Aaron will reach out within 48 hours to talk through the details.',
+    f.party
+      ? 'This is a request, not a booking. Your date is not held yet. The calendar will not show it as held until we approve it.'
+      : 'This is a request, not a booking. A date is yours once we confirm it with you directly.',
+    'If anything changes on your end, reply to this email.',
     '',
     'Aaron Salit',
     'Second Line Pleasure Club',
@@ -339,7 +368,7 @@ function sendConfirmation_(f, dates) {
     '',
     'You got this because someone entered this address on our 2027 date request page.',
     'If that was not you, you can ignore it.'
-  ];
+  ]);
   send_(f.email, 'We got your date request: ' + f.venue, lines.join('\n'), {
     replyTo: CONFIG.NOTIFY_TO,
     name: 'Second Line Pleasure Club'
@@ -442,6 +471,10 @@ function timeOfDay_(t) {
 }
 
 function holdSummary_(f, dates) {
+  if (f.party) {
+    return 'NOT held. Private party dates stay as they are on the calendar until you approve them.\n' +
+      'To approve one, set its Status to Held or Confirmed in 2027 Calendar, and fill in Venue, Region and Start Time.';
+  }
   var h = f.held || { held: [], alsoAsked: [], capped: [] };
   var lines = [];
   if (h.held.length) lines.push('Marked Held on the calendar: ' + h.held.map(function (d) { return pretty_(d); }).join(', ') + '.');
