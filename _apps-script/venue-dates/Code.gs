@@ -6,8 +6,10 @@
  *  - Only columns A (Date) and D (Status) of "2027 Calendar" are ever read
  *    for the public. Columns F, G, H (Venue, Region, Notes) are never read,
  *    so they cannot reach the browser.
- *  - Private party requests only append to "Requests" and send email. They
- *    never change "2027 Calendar". You mark the date once you approve it.
+ *  - Private party requests append to "Requests", and mark Open dates as
+ *    Requested on "2027 Calendar" with the person's name and details. The
+ *    public page shows Requested as Open until you change it to Held or
+ *    Confirmed.
  *  - Venue submissions append to the "Requests" tab, and mark requested dates that
  *    are Open as Held on "2027 Calendar", filling in Time of Day, Venue,
  *    Region, Notes and Start Time from the form. Confirmed and Blocked dates
@@ -53,6 +55,7 @@ var REQUEST_HEADERS = [
 ];
 
 var VALID_STATUS = { Open: 1, Blocked: 1, Held: 1, Confirmed: 1 };
+var WAS_REQUESTED = ' (was Requested)'; // so a date the sync blocked goes back to Requested
 var REQUESTABLE = { Open: 1, Held: 1 };
 // Start times a venue can pick for each date: 10:00 AM to 8:00 PM in half hours, or Flexible.
 var START_TIMES = (function () {
@@ -136,6 +139,7 @@ function readCalendar_() {
     if (!iso) continue;
     var s = String(stats[i][0] || '').trim();
     s = s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
+    if (s === 'Requested') s = 'Open'; // a party asked. Private to the sheet until approved.
     if (!VALID_STATUS[s]) s = 'Blocked'; // blank or unknown: treat as not available
     out.push({ d: iso, s: s });
   }
@@ -243,10 +247,15 @@ function submitRequest(form) {
       f.party ? 'Private party' : 'Venue', f.company, f.location
     ].map(safeCell_));
     cache.put(hourKey, String(count + 1), 3600);
-    if (!f.party) {
+    try {
       f.held = holdDates_(f, wanted, times);
-      cache.remove('cal'); // show the new holds on the page right away
+    } catch (err) {
+      // The request is already saved. A party date is not promised as held, so
+      // carry on and let the email say the sheet was not marked.
+      if (!f.party) throw err;
+      console.error('Could not mark Requested: ' + err);
     }
+    cache.remove('cal'); // show the new holds on the page right away
   } finally {
     lock.releaseLock();
   }
@@ -393,10 +402,13 @@ function send_(to, subject, body, opts) {
  * For each requested date: if it is Open, set it to Held and fill in
  * Time of Day, Venue, Region and Notes from the form. If it is already Held,
  * add the request to Notes and leave everything else alone.
- * Returns {held: [...], alsoAsked: [...], capped: [...]}, ISO dates.
+ * Party requests set Open dates to Requested instead, with the person's name
+ * and occasion as the Venue. A venue asking for a Requested date takes the
+ * hold, and the party's line stays in Notes.
+ * Returns {held, requested, alsoAsked, capped, tookOver}, lists of ISO dates.
  */
 function holdDates_(f, dates, times) {
-  var out = { held: [], alsoAsked: [], capped: [] };
+  var out = { held: [], requested: [], alsoAsked: [], capped: [], tookOver: [] };
   var ss = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID);
   var sh = ss.getSheetByName(CONFIG.CALENDAR_TAB);
   ensureStartColumn_(ss, sh);
@@ -422,7 +434,26 @@ function holdDates_(f, dates, times) {
     var status = String(v[0] || '').trim().toLowerCase();
     var line = noteLine_(f, times[d], stamp);
 
-    if (status === 'open') {
+    if (f.party && status === 'open') {
+      range.setValues([[
+        'Requested',
+        v[1] || timeOfDay_(times[d]),
+        v[2] ? v[2] : safeCell_(f.contact + ', ' + f.venue),
+        v[3] ? v[3] : safeCell_(f.city),
+        safeCell_(v[4] ? v[4] + '\n' + line : line),
+        v[5] ? v[5] : times[d]
+      ]]);
+      out.requested.push(d);
+    } else if (!f.party && status === 'requested') {
+      if (usedToday >= CONFIG.MAX_AUTO_HOLDS_PER_DAY) { out.capped.push(d); return; }
+      range.setValues([[
+        'Held', timeOfDay_(times[d]), safeCell_(f.venue), safeCell_(f.city),
+        safeCell_((v[4] ? v[4] + '\n' : '') + line), times[d]
+      ]]);
+      usedToday++;
+      out.held.push(d);
+      out.tookOver.push(d);
+    } else if (status === 'open') {
       if (usedToday >= CONFIG.MAX_AUTO_HOLDS_PER_DAY) { out.capped.push(d); return; }
       var tod = timeOfDay_(times[d]);
       range.setValues([[
@@ -435,7 +466,7 @@ function holdDates_(f, dates, times) {
       ]]);
       usedToday++;
       out.held.push(d);
-    } else if (status === 'held') {
+    } else if (status === 'held' || status === 'requested') {
       range.getCell(1, 5).setValue(safeCell_((v[4] ? v[4] + '\n' : '') + 'Also requested. ' + line));
       // The first venue's time stays. Only fill Start Time if it is empty.
       if (!v[5]) range.getCell(1, 6).setValue(times[d]);
@@ -449,10 +480,12 @@ function holdDates_(f, dates, times) {
 
 function noteLine_(f, time, stamp) {
   var bits = [
-    'Web request ' + stamp + ': ' + f.venue + ', ' + f.city + '.',
+    (f.party ? 'Party request ' : 'Web request ') + stamp + ': ' + f.venue + ', ' + f.city + '.',
     f.contact + ', ' + f.email + (f.phone ? ', ' + f.phone : '') + '.',
     'Start ' + (time || 'not given') + '.'
   ];
+  if (f.company) bits.push('Company: ' + f.company + '.');
+  if (f.location) bits.push('Location: ' + f.location + '.');
   if (f.eventType) bits.push(f.eventType + '.');
   if (f.headcount) bits.push('Headcount ' + f.headcount + '.');
   if (f.music) bits.push('Live music: ' + f.music + '.');
@@ -472,12 +505,18 @@ function timeOfDay_(t) {
 
 function holdSummary_(f, dates) {
   if (f.party) {
-    return 'NOT held. Private party dates stay as they are on the calendar until you approve them.\n' +
-      'To approve one, set its Status to Held or Confirmed in 2027 Calendar, and fill in Venue, Region and Start Time.';
+    var q = f.held;
+    if (!q) return 'NOT held, and the sheet could not be marked Requested. Add it to 2027 Calendar by hand.';
+    var out = [];
+    if (q.requested.length) out.push('Marked Requested in the sheet: ' + q.requested.map(function (d) { return pretty_(d); }).join(', ') + '. The public calendar still shows it as open.');
+    if (q.alsoAsked.length) out.push('Already Held or Requested, added to Notes: ' + q.alsoAsked.map(function (d) { return pretty_(d); }).join(', ') + '.');
+    out.push('To approve, change Status to Held or Confirmed. To decline, set it to Open and clear the row.');
+    return out.join('\n');
   }
   var h = f.held || { held: [], alsoAsked: [], capped: [] };
   var lines = [];
   if (h.held.length) lines.push('Marked Held on the calendar: ' + h.held.map(function (d) { return pretty_(d); }).join(', ') + '.');
+  if (h.tookOver && h.tookOver.length) lines.push('A private party had already requested: ' + h.tookOver.map(function (d) { return pretty_(d); }).join(', ') + '. Their details are still in Notes.');
   if (h.alsoAsked.length) lines.push('Already Held, added to Notes: ' + h.alsoAsked.map(function (d) { return pretty_(d); }).join(', ') + '.');
   if (h.capped.length) lines.push('NOT held, daily auto-hold limit reached: ' + h.capped.map(function (d) { return pretty_(d); }).join(', ') + '.');
   return lines.length ? lines.join('\n') : 'No calendar changes.';
@@ -539,13 +578,14 @@ function syncAvailability() {
       var untagged = lines.filter(function (l) { return l.indexOf(CONFIG.SYNC_TAG) !== 0; });
       var wasSynced = untagged.length !== lines.length;
 
-      if (busy[iso] && status === 'open') {
-        untagged.push(CONFIG.SYNC_TAG + ' ' + busy[iso].join(', '));
+      if (busy[iso] && (status === 'open' || status === 'requested')) {
+        untagged.push(CONFIG.SYNC_TAG + (status === 'requested' ? WAS_REQUESTED : '') + ' ' + busy[iso].join(', '));
         sh.getRange(row, 4).setValue('Blocked');
         sh.getRange(row, 8).setValue(safeCell_(untagged.join('\n')));
         blocked.push(iso);
       } else if (!busy[iso] && status === 'blocked' && wasSynced) {
-        sh.getRange(row, 4).setValue('Open');
+        var wasAsked = lines.some(function (l) { return l.indexOf(CONFIG.SYNC_TAG + WAS_REQUESTED) === 0; });
+        sh.getRange(row, 4).setValue(wasAsked ? 'Requested' : 'Open');
         sh.getRange(row, 8).setValue(safeCell_(untagged.join('\n')));
         reopened.push(iso);
       }
