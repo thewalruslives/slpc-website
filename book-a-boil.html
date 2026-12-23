@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Book a Boil: Request a 2027 Date | Second Line Pleasure Club</title>
-  <meta name="description" content="Bay Area venues: see open 2027 dates for a Second Line Pleasure Club crawfish boil and request the ones you want. Pre-ticketed crowd, full food program, no venue fee." />
+  <title>Book a Crawfish Boil in the Bay Area: Venues &amp; Private Parties | SLPC</title>
+  <meta name="description" content="Book a Bay Area crawfish boil for your venue, private party or company event. See open 2027 dates, request the ones you want, and hear back within 48 hours." />
   <meta name="robots" content="index, follow" />
   <link rel="canonical" href="https://secondlinepleasure.club/book-a-boil.html" />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="Second Line Pleasure Club" />
-  <meta property="og:title" content="Book a Boil: Request a 2027 Date" />
-  <meta property="og:description" content="See open 2027 dates and request a Second Line Pleasure Club crawfish boil at your venue." />
+  <meta property="og:title" content="Book a Crawfish Boil for Your Venue or Party" />
+  <meta property="og:description" content="See open 2027 dates and request a Second Line Pleasure Club crawfish boil for your venue, private party or company event." />
   <meta property="og:url" content="https://secondlinepleasure.club/book-a-boil.html" />
   <meta property="og:image" content="https://secondlinepleasure.club/assets/photos/041926-SLPC-22.jpg" />
   <link rel="icon" type="image/png" href="assets/logos/Updated Simple Logo 3_16_26.png">
@@ -92,6 +92,19 @@
     .lede p + p { margin-top: 0.6rem; }
     h2 { font-family: 'Cinzel', serif; font-size: 1rem; letter-spacing: 0.14em; text-transform: uppercase; color: var(--tallow); margin: 2.2rem 0 0.9rem; }
 
+    /* Who is asking */
+    .who { display: grid; grid-template-columns: 1fr; gap: 0.75rem; max-width: 46rem; }
+    @media (min-width: 640px) { .who { grid-template-columns: 1fr 1fr; } }
+    .who button { text-align: left; background: var(--iron); color: var(--bone); border: 1px solid rgba(200,149,74,0.45); border-radius: 6px; padding: 1rem 1.1rem; cursor: pointer; font: 1rem/1.4 'EB Garamond', Georgia, serif; }
+    .who button strong { display: block; font-family: 'Righteous', sans-serif; font-weight: 400; font-size: 1.15rem; margin-bottom: 0.2rem; }
+    .who button span { color: var(--fog); }
+    .who button:hover { border-color: var(--tallow); }
+    .who button:focus-visible { outline: 2px solid var(--bone); outline-offset: 2px; }
+    .who button[aria-pressed="true"] { border-color: var(--tallow); box-shadow: inset 0 0 0 2px var(--tallow); background: var(--iron2); }
+    .pitch { margin-top: 1.25rem; }
+    .pitch a { color: var(--tallow); }
+    .rule { border-left: 3px solid var(--tallow); padding-left: 0.9rem; }
+
     /* Legend */
     .legend { display: flex; flex-wrap: wrap; gap: 0.5rem 1.1rem; font-size: 0.9rem; color: var(--fog); margin-bottom: 1rem; }
     .legend span { display: inline-flex; align-items: center; gap: 0.4rem; }
@@ -151,6 +164,7 @@
     .hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
     .btn { font-family: 'Cinzel', serif; font-size: 0.85rem; letter-spacing: 0.14em; text-transform: uppercase; background: var(--tallow); color: var(--midnight); border: 0; border-radius: 3px; padding: 0.95rem 1.5rem; cursor: pointer; font-weight: 600; }
     .btn:disabled { opacity: 0.55; cursor: wait; }
+    #form-rule { color: var(--fog); margin-bottom: 0.9rem; }
     .err { color: #f0907f; margin-top: 0.4rem; }
     .msg { background: var(--iron); border-left: 3px solid var(--tallow); padding: 1.25rem; border-radius: 4px; }
     .msg p + p { margin-top: 0.6rem; }
@@ -224,11 +238,28 @@
 
   <div class="wrap">
     <p class="eyebrow">Second Line Pleasure Club · 2027 Season</p>
-    <h1>Pick your 2027 dates</h1>
+    <h1>Book a crawfish boil for your venue or your party</h1>
     <div class="lede">
+      <p>We bring Louisiana crawfish boils to venues, private parties and companies around the Bay Area. Anyone can ask for a date. We reach out within 48 hours to talk through the details.</p>
+    </div>
+
+    <h2 id="who-h">Who is this boil for?</h2>
+    <div class="who" role="group" aria-label="Who is this boil for?">
+      <button type="button" data-kind="venue" aria-pressed="false"><strong>I run a venue</strong><span>Brewery, bar, winery, beer garden</span></button>
+      <button type="button" data-kind="party" aria-pressed="false"><strong>I am planning a private or company party</strong><span>Graduation party, birthday, team offsite</span></button>
+    </div>
+
+    <div class="lede pitch hidden" data-for="venue">
       <p>Every boil is pre-ticketed, so you get a committed crowd on top of your regulars. We handle the full food program. Equipment, prep, service and cleanup are on us. No kitchen access needed.</p>
       <p>Ticket revenue comes to us. Bar sales stay with you. No venue fee and no revenue share.</p>
       <p>Tap every date that could work. Two or three options helps us find a fit.</p>
+      <p class="rule">Your dates show as held while we talk. It is not a booking until we confirm it with you.</p>
+    </div>
+    <div class="lede pitch hidden" data-for="party">
+      <p>You pick the place and the people. We bring the boil. Equipment, prep, service and cleanup are on us.</p>
+      <p>It is your party, so there are no tickets to sell. We price it for your headcount. <a href="crawfish-boil-pricing.html">See private boil pricing</a>.</p>
+      <p>Tap every date that could work. Two or three options helps us find a fit.</p>
+      <p class="rule">Sending a request does not hold the date. The calendar will not show it as held until we approve it.</p>
     </div>
 
     <h2>2027 Calendar</h2>
@@ -248,22 +279,33 @@
       <ul id="chips"></ul>
     </div>
 
+    <div id="need-kind" class="hidden">
+      <h2>One more thing. Who is this boil for?</h2>
+      <div class="who" role="group" aria-label="Who is this boil for?">
+        <button type="button" data-kind="venue" aria-pressed="false"><strong>I run a venue</strong><span>Brewery, bar, winery, beer garden</span></button>
+        <button type="button" data-kind="party" aria-pressed="false"><strong>I am planning a private or company party</strong><span>Graduation party, birthday, team offsite</span></button>
+      </div>
+    </div>
+
     <div id="form-wrap" class="hidden">
-      <h2>About your venue</h2>
+      <h2 id="form-h">About your venue</h2>
       <form id="f" novalidate>
-        <div><label for="venue">Venue name <span class="req">*</span></label><input id="venue" name="venue" required autocomplete="organization"></div>
-        <div><label for="contact">Your name and role <span class="req">*</span></label><input id="contact" name="contact" required placeholder="Sam Lee, General Manager" autocomplete="name"></div>
+        <div><label for="venue"><span id="l-venue">Venue name</span> <span class="req">*</span></label><input id="venue" name="venue" required placeholder="Brewery, bar or event space"></div>
+        <div><label for="contact"><span id="l-contact">Your name and role</span> <span class="req">*</span></label><input id="contact" name="contact" required placeholder="Sam Lee, General Manager" autocomplete="name"></div>
+        <div data-for="party" class="hidden"><label for="company">Company, if there is one</label><input id="company" name="company" autocomplete="organization"></div>
+        <div data-for="party" class="hidden"><label for="location">Where is it, if you know</label><input id="location" name="location" placeholder="Backyard, office, park"></div>
         <div><label for="email">Email <span class="req">*</span></label><input id="email" name="email" type="email" required autocomplete="email" inputmode="email"></div>
         <div><label for="phone">Phone</label><input id="phone" name="phone" type="tel" autocomplete="tel" inputmode="tel"></div>
         <div><label for="city">City <span class="req">*</span></label><input id="city" name="city" required autocomplete="address-level2"></div>
         <div><label for="headcount">Rough expected headcount</label><input id="headcount" name="headcount" inputmode="numeric" placeholder="150"></div>
-        <div><label for="eventType">Event type</label>
+        <div><label for="eventType">What kind of boil?</label>
           <select id="eventType" name="eventType"><option value="">Choose one</option><option>Crawfish boil</option><option>Crab party</option><option>Block party</option><option>Not sure yet</option></select></div>
-        <div><label for="music">Do you already have live music that day?</label>
+        <div><label for="music" id="l-music">Do you already have live music that day?</label>
           <select id="music" name="music"><option value="">Choose one</option><option>Yes</option><option>No</option><option>Could book some</option></select></div>
         <div class="full"><label for="notes">Anything else</label><textarea id="notes" name="notes" placeholder="Outdoor space, parking, past events, anything we should know."></textarea></div>
         <div class="hp" aria-hidden="true"><label for="website">Website</label><input id="website" name="website" tabindex="-1" autocomplete="off"></div>
         <div class="full">
+          <p class="hint" id="form-rule"></p>
           <button id="submit" class="btn" type="submit">Send request</button>
           <p id="err" class="err" role="alert"></p>
         </div>
@@ -309,6 +351,24 @@
     return out;
   })();
   var sent = false;
+  var kind = '';        // 'venue' or 'party'
+  var nameFor = { venue: '', party: '' }; // keeps each side's first field when switching
+  var KINDS = {
+    venue: {
+      title: 'About your venue', name: 'Venue name', namePh: 'Brewery, bar or event space',
+      contact: 'Your name and role', contactPh: 'Sam Lee, General Manager',
+      music: 'Do you already have live music that day?', musicOpts: ['Yes', 'No', 'Could book some'],
+      notesPh: 'Outdoor space, parking, past events, anything we should know.',
+      rule: 'Your dates show as held while we talk. We reach out within 48 hours.'
+    },
+    party: {
+      title: 'About your party', name: 'What is the occasion?', namePh: 'Graduation party, team offsite',
+      contact: 'Your name', contactPh: 'Sam Lee',
+      music: 'Do you want live music?', musicOpts: ['Yes', 'No', 'Not sure yet'],
+      notesPh: 'Indoor or outdoor, allergies, budget, anything we should know.',
+      rule: 'Sending this does not hold the date. The calendar will not show it as held until we approve it. We reach out within 48 hours.'
+    }
+  };
   var today = new Date(); today.setHours(0,0,0,0);
 
   var $ = function (id) { return document.getElementById(id); };
@@ -319,6 +379,29 @@
   function pretty(s) { return parse(s).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }); }
   function isPast(s) { return parse(s) < today; }
   function requestable(s) { return !isPast(s) && (status[s] === 'Open' || status[s] === 'Held'); }
+
+  function setKind(k) {
+    if (!KINDS[k] || sent) return;
+    if (kind && kind !== k) { nameFor[kind] = $('venue').value; $('venue').value = nameFor[k]; }
+    kind = k;
+    var c = KINDS[k];
+    document.querySelectorAll('[data-kind]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-kind') === k)); });
+    document.querySelectorAll('[data-for]').forEach(function (el) { el.classList.toggle('hidden', el.getAttribute('data-for') !== k); });
+    $('form-h').textContent = c.title;
+    $('l-venue').textContent = c.name; $('venue').placeholder = c.namePh;
+    $('l-contact').textContent = c.contact; $('contact').placeholder = c.contactPh;
+    $('l-music').textContent = c.music;
+    var was = $('music').value;
+    $('music').innerHTML = '<option value="">Choose one</option>' + c.musicOpts.map(function (o) { return '<option>' + o + '</option>'; }).join('');
+    $('music').value = c.musicOpts.indexOf(was) >= 0 ? was : '';
+    $('notes').placeholder = c.notesPh;
+    $('form-rule').textContent = c.rule;
+    $('err').textContent = '';
+    renderPicked();
+  }
+  document.querySelectorAll('[data-kind]').forEach(function (b) {
+    b.addEventListener('click', function () { setKind(b.getAttribute('data-kind')); });
+  });
 
   function load(first) {
     fetch(API + '?action=calendar', { credentials: 'omit', cache: 'no-store' })
@@ -381,7 +464,10 @@
         '<select data-time="' + d + '" aria-label="Start time for ' + pretty(d) + '">' + opts + '</select>' +
         '<button type="button" data-rm="' + d + '" aria-label="Remove ' + pretty(d) + '">×</button></li>';
     }).join('');
-    if (!sent) $('form-wrap').classList.toggle('hidden', list.length === 0);
+    if (!sent) {
+      $('form-wrap').classList.toggle('hidden', list.length === 0 || !kind);
+      $('need-kind').classList.toggle('hidden', list.length === 0 || !!kind);
+    }
     var bar = $('bar');
     bar.classList.toggle('show', list.length > 0 && !sent);
     $('bar-count').textContent = list.length + (list.length === 1 ? ' date picked' : ' dates picked');
@@ -428,7 +514,7 @@
       $('picked-h').scrollIntoView({ behavior: 'smooth' });
       return;
     }
-    var need = [['venue','Venue name'], ['contact','Your name and role'], ['email','Email'], ['city','City']];
+    var need = [['venue', kind === 'party' ? 'The occasion' : 'Venue name'], ['contact', KINDS[kind].contact], ['email','Email'], ['city','City']];
     var missing = [];
     need.forEach(function (n) {
       var el = $(n[0]); var bad = !el.value.trim();
@@ -439,10 +525,11 @@
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.value.trim())) {
       email.classList.add('bad'); err.textContent = 'That email address does not look right.'; return;
     }
-    var payload = { dates: dates, times: {} };
+    var payload = { kind: kind, dates: dates, times: {} };
     dates.forEach(function (d) { payload.times[d] = times[d]; });
     ['venue','contact','email','phone','city','headcount','eventType','music','notes','website']
       .forEach(function (k) { payload[k] = $(k).value; });
+    if (kind === 'party') { payload.company = $('company').value; payload.location = $('location').value; }
 
     var btn = $('submit'); btn.disabled = true; btn.textContent = 'Sending';
     // text/plain keeps this a simple request (no preflight). No cookies are sent.
@@ -466,7 +553,8 @@
         var done = $('done');
         done.innerHTML = '<p><strong>Request sent.</strong></p><p>You asked about:</p><ul style="margin:0.4rem 0 0 1.2rem">' + names.map(function (n) { return '<li>' + esc(n) + '</li>'; }).join('') +
           '</ul>' + (res.confirmed ? '<p>A copy is on its way to ' + esc(payload.email) + '. If it is not there in a few minutes, check spam.</p>' : '') +
-          '<p>Aaron will be in touch at ' + esc(payload.email) + '. If you think of anything else, email aaron@secondlinepleasure.club or call 415-602-0182.</p>';
+          (payload.kind === 'party' ? '<p>Your date is not held yet. The calendar will not show it as held until we approve it.</p>' : '<p>These dates show as held while we talk. It is not a booking until we confirm it with you.</p>') +
+          '<p>Aaron will reach out within 48 hours at ' + esc(payload.email) + ' to talk through the details. If you think of anything else, email aaron@secondlinepleasure.club or call 415-602-0182.</p>';
         $('form-wrap').classList.add('hidden');
         $('bar').classList.remove('show');
         done.classList.remove('hidden');
@@ -479,6 +567,10 @@
   });
 
   function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]; }); }
+
+  // Links can open one side directly: book-a-boil.html?for=party or ?for=venue
+  var ask = /[?&]for=(venue|party)\b/.exec(location.search);
+  if (ask) setKind(ask[1]);
 
   load(true);
   setInterval(load, 60000); // keep the calendar in step with the sheet while the page is open
