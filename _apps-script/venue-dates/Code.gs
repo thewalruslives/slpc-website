@@ -3,9 +3,9 @@
  * Google Apps Script web app. Deploy as: Execute as "Me", Access "Anyone".
  *
  * Privacy rules this file enforces:
- *  - Only columns A (Date) and D (Status) of "2027 Calendar" are ever read
- *    for the public. Columns F, G, H (Venue, Region, Notes) are never read,
- *    so they cannot reach the browser.
+ *  - Only the Date and Status columns of "2027 Calendar" are ever read for the
+ *    public, plus the header row to find Status. Venue, Region, Notes and the
+ *    rest are never read, so they cannot reach the browser.
  *  - Private party requests append to "Requests", and mark Open dates as
  *    Requested on "2027 Calendar" with the person's name and details. The
  *    public page shows Requested as Open until you change it to Held or
@@ -39,9 +39,9 @@ var CONFIG = {
   MAX_DATES_PER_REQUEST: 15,
   MAX_AUTO_HOLDS_PER_DAY: 40, // past this, requests still save but dates stay Open
   // Any event on this calendar blocks its day(s). Deleting the event reopens them.
-  AVAILABILITY_CAL: 'SLPC Availability Cal',
+  // Found by ID, so renaming the calendar does not break anything.
+  AVAILABILITY_CAL_ID: 'c_b16d77170420f284bb25013770a569d1b98bdea8f10ee02fbd1907e12c8d2b78@group.calendar.google.com',
   SYNC_TAG: '[Availability cal]',
-  START_COL: 9,       // column I, "Start Time"
   EVENT_HOURS: 3,     // length of a confirmed event
   EVENT_TAG: 'slpc'   // marks events this script made, so the sync never blocks on them
 };
@@ -54,6 +54,10 @@ var REQUEST_HEADERS = [
   'Request Type', 'Company', 'Location'
 ];
 
+// Columns of 2027 Calendar the script uses, found by header name so columns can
+// be added or moved. Every row the code handles is in this order:
+// 0 Status, 1 Time of Day, 2 Venue, 3 Region, 4 Notes, 5 Start Time.
+var SHEET_COLS = ['Status', 'Time of Day', 'Venue', 'Region', 'Notes', 'Start Time'];
 var VALID_STATUS = { Open: 1, Blocked: 1, Held: 1, Confirmed: 1 };
 var WAS_REQUESTED = ' (was Requested)'; // so a date the sync blocked goes back to Requested
 var REQUESTABLE = { Open: 1, Held: 1 };
@@ -129,9 +133,9 @@ function readCalendar_() {
   var sh = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID).getSheetByName(CONFIG.CALENDAR_TAB);
   if (!sh) throw new Error('Calendar tab not found');
   var n = CONFIG.LAST_ROW - CONFIG.FIRST_ROW + 1;
-  // Column A only, then column D only. Columns E to I are never touched.
+  // Column A only, then the Status column only. Nothing else is read.
   var dates = sh.getRange(CONFIG.FIRST_ROW, 1, n, 1).getValues();
-  var stats = sh.getRange(CONFIG.FIRST_ROW, 4, n, 1).getDisplayValues();
+  var stats = sh.getRange(CONFIG.FIRST_ROW, headerCol_(sh, 'Status'), n, 1).getDisplayValues();
   var tz = Session.getScriptTimeZone();
   var out = [];
   for (var i = 0; i < n; i++) {
@@ -411,7 +415,8 @@ function holdDates_(f, dates, times) {
   var out = { held: [], requested: [], alsoAsked: [], capped: [], tookOver: [] };
   var ss = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID);
   var sh = ss.getSheetByName(CONFIG.CALENDAR_TAB);
-  ensureStartColumn_(ss, sh);
+  ensureStartColumn_(sh);
+  var cols = cols_(sh);
   var n = CONFIG.LAST_ROW - CONFIG.FIRST_ROW + 1;
   var colA = sh.getRange(CONFIG.FIRST_ROW, 1, n, 1).getValues();
   var tz = Session.getScriptTimeZone();
@@ -429,47 +434,46 @@ function holdDates_(f, dates, times) {
   dates.forEach(function (d) {
     var row = rowOf[d];
     if (!row) return;
-    var range = sh.getRange(row, 4, 1, 6); // D Status, E Time of Day, F Venue, G Region, H Notes, I Start Time
-    var v = range.getValues()[0];
+    var v = pickCols_(sh.getRange(row, 1, 1, sh.getMaxColumns()).getValues()[0], cols);
     var status = String(v[0] || '').trim().toLowerCase();
     var line = noteLine_(f, times[d], stamp);
 
     if (f.party && status === 'open') {
-      range.setValues([[
+      writeRow_(sh, row, cols, [
         'Requested',
         v[1] || timeOfDay_(times[d]),
         v[2] ? v[2] : safeCell_(f.contact + ', ' + f.venue),
         v[3] ? v[3] : safeCell_(f.city),
         safeCell_(v[4] ? v[4] + '\n' + line : line),
         v[5] ? v[5] : times[d]
-      ]]);
+      ]);
       out.requested.push(d);
     } else if (!f.party && status === 'requested') {
       if (usedToday >= CONFIG.MAX_AUTO_HOLDS_PER_DAY) { out.capped.push(d); return; }
-      range.setValues([[
+      writeRow_(sh, row, cols, [
         'Held', timeOfDay_(times[d]), safeCell_(f.venue), safeCell_(f.city),
         safeCell_((v[4] ? v[4] + '\n' : '') + line), times[d]
-      ]]);
+      ]);
       usedToday++;
       out.held.push(d);
       out.tookOver.push(d);
     } else if (status === 'open') {
       if (usedToday >= CONFIG.MAX_AUTO_HOLDS_PER_DAY) { out.capped.push(d); return; }
       var tod = timeOfDay_(times[d]);
-      range.setValues([[
+      writeRow_(sh, row, cols, [
         'Held',
         v[1] || tod,
         v[2] ? v[2] : safeCell_(f.venue),
         v[3] ? v[3] : safeCell_(f.city),
         safeCell_(v[4] ? v[4] + '\n' + line : line),
         v[5] ? v[5] : times[d]
-      ]]);
+      ]);
       usedToday++;
       out.held.push(d);
     } else if (status === 'held' || status === 'requested') {
-      range.getCell(1, 5).setValue(safeCell_((v[4] ? v[4] + '\n' : '') + 'Also requested. ' + line));
+      sh.getRange(row, cols[4]).setValue(safeCell_((v[4] ? v[4] + '\n' : '') + 'Also requested. ' + line));
       // The first venue's time stays. Only fill Start Time if it is empty.
-      if (!v[5]) range.getCell(1, 6).setValue(times[d]);
+      if (!v[5]) sh.getRange(row, cols[5]).setValue(times[d]);
       out.alsoAsked.push(d);
     }
   });
@@ -566,27 +570,28 @@ function syncAvailability() {
     var sh = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID).getSheetByName(CONFIG.CALENDAR_TAB);
     var n = CONFIG.LAST_ROW - CONFIG.FIRST_ROW + 1;
     var colA = sh.getRange(CONFIG.FIRST_ROW, 1, n, 1).getValues();
-    var colD = sh.getRange(CONFIG.FIRST_ROW, 4, n, 1).getValues();
-    var colH = sh.getRange(CONFIG.FIRST_ROW, 8, n, 1).getValues();
+    var cols = cols_(sh);
+    var statusVals = sh.getRange(CONFIG.FIRST_ROW, cols[0], n, 1).getValues();
+    var noteVals = sh.getRange(CONFIG.FIRST_ROW, cols[4], n, 1).getValues();
     for (var i = 0; i < n; i++) {
       var iso = toIso_(colA[i][0], i, tz);
       if (!iso) continue;
       var row = CONFIG.FIRST_ROW + i;
-      var status = String(colD[i][0] || '').trim().toLowerCase();
-      var notes = String(colH[i][0] || '');
+      var status = String(statusVals[i][0] || '').trim().toLowerCase();
+      var notes = String(noteVals[i][0] || '');
       var lines = notes ? notes.split('\n') : [];
       var untagged = lines.filter(function (l) { return l.indexOf(CONFIG.SYNC_TAG) !== 0; });
       var wasSynced = untagged.length !== lines.length;
 
       if (busy[iso] && (status === 'open' || status === 'requested')) {
         untagged.push(CONFIG.SYNC_TAG + (status === 'requested' ? WAS_REQUESTED : '') + ' ' + busy[iso].join(', '));
-        sh.getRange(row, 4).setValue('Blocked');
-        sh.getRange(row, 8).setValue(safeCell_(untagged.join('\n')));
+        sh.getRange(row, cols[0]).setValue('Blocked');
+        sh.getRange(row, cols[4]).setValue(safeCell_(untagged.join('\n')));
         blocked.push(iso);
       } else if (!busy[iso] && status === 'blocked' && wasSynced) {
         var wasAsked = lines.some(function (l) { return l.indexOf(CONFIG.SYNC_TAG + WAS_REQUESTED) === 0; });
-        sh.getRange(row, 4).setValue(wasAsked ? 'Requested' : 'Open');
-        sh.getRange(row, 8).setValue(safeCell_(untagged.join('\n')));
+        sh.getRange(row, cols[0]).setValue(wasAsked ? 'Requested' : 'Open');
+        sh.getRange(row, cols[4]).setValue(safeCell_(untagged.join('\n')));
         reopened.push(iso);
       }
     }
@@ -610,7 +615,7 @@ function syncAll() {
 // then runs a sync now.
 function installSync() {
   var ss = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID);
-  ensureStartColumn_(ss, ss.getSheetByName(CONFIG.CALENDAR_TAB));
+  ensureStartColumn_(ss.getSheetByName(CONFIG.CALENDAR_TAB));
   var mine = { syncAvailability: 1, syncAll: 1, onSheetEdit: 1, onCalendarChange: 1 };
   ScriptApp.getProjectTriggers().forEach(function (t) {
     if (mine[t.getHandlerFunction()]) ScriptApp.deleteTrigger(t);
@@ -640,7 +645,7 @@ function installSync() {
 
 /* ───────────── Confirmed date events ───────────── */
 
-// Runs whenever an event on SLPC Availability Cal is added, changed or deleted.
+// Runs whenever an event on the availability calendar is added, changed or deleted.
 function onCalendarChange() {
   syncAll();
 }
@@ -650,7 +655,8 @@ function onCalendarChange() {
 function onSheetEdit(e) {
   if (!e || !e.range) return;
   if (e.range.getSheet().getName() !== CONFIG.CALENDAR_TAB) return;
-  if (e.range.getLastColumn() < 4 || e.range.getColumn() > CONFIG.START_COL) return;
+  var cols = cols_(e.range.getSheet());
+  if (e.range.getLastColumn() < Math.min.apply(null, cols) || e.range.getColumn() > Math.max.apply(null, cols)) return;
   if (e.range.getLastRow() < CONFIG.FIRST_ROW) return;
   CacheService.getScriptCache().remove('cal'); // status changes show on the site sooner too
   syncConfirmedEvents();
@@ -677,13 +683,13 @@ function syncConfirmedEvents() {
     var n = CONFIG.LAST_ROW - CONFIG.FIRST_ROW + 1;
     var tz = Session.getScriptTimeZone();
     var colA = sh.getRange(CONFIG.FIRST_ROW, 1, n, 1).getValues();
-    var width = Math.min(sh.getMaxColumns(), CONFIG.START_COL) - 3;
-    var rest = sh.getRange(CONFIG.FIRST_ROW, 4, n, width).getDisplayValues(); // D to I
+    var cols = cols_(sh);
+    var rest = sh.getRange(CONFIG.FIRST_ROW, 1, n, sh.getMaxColumns()).getDisplayValues()
+      .map(function (x) { return pickCols_(x, cols); }); // in SHEET_COLS order
     var props = PropertiesService.getScriptProperties();
     var isos = colA.map(function (a, i) { return toIso_(a[0], i, tz); });
-    if (width < 6) rest = rest.map(function (x) { return x.concat(['', '', '', '', '', '']).slice(0, 6); });
 
-    var moves = readCalendarMoves_(sh, cal, isos, rest, props, tz);
+    var moves = readCalendarMoves_(sh, cols, cal, isos, rest, props, tz);
     if (moves.length) CacheService.getScriptCache().remove('cal');
 
     for (var i = 0; i < n; i++) {
@@ -745,10 +751,10 @@ function syncConfirmedEvents() {
  *    with its cells cleared.
  *  - Another day that is not Open, or outside 2027: the event goes back to
  *    where the sheet has it, and Notes says why.
- * Updates rest (D to I) in memory so the sheet-to-calendar pass that follows
+ * Updates rest (SHEET_COLS order) in memory so the sheet-to-calendar pass that follows
  * sees the new values. Returns lines for the log.
  */
-function readCalendarMoves_(sh, cal, isos, rest, props, tz) {
+function readCalendarMoves_(sh, cols, cal, isos, rest, props, tz) {
   var log = [];
   var idxOf = {};
   isos.forEach(function (iso, i) { if (iso) idxOf[iso] = i; });
@@ -773,8 +779,8 @@ function readCalendarMoves_(sh, cal, isos, rest, props, tz) {
     if (newIso === iso) {
       rest[i][1] = timeOfDay_(newTime);
       rest[i][5] = newTime;
-      sh.getRange(row, 5).setValue(rest[i][1]);
-      sh.getRange(row, CONFIG.START_COL).setValue(newTime);
+      sh.getRange(row, cols[1]).setValue(rest[i][1]);
+      sh.getRange(row, cols[5]).setValue(newTime);
       props.setProperty('ev:' + iso, JSON.stringify({ id: stored.id, when: newWhen, info: stored.info, allDay: allDay }));
       log.push(iso + ' time now ' + (newTime || 'all day'));
       return;
@@ -794,7 +800,7 @@ function readCalendarMoves_(sh, cal, isos, rest, props, tz) {
       }
       var why = j === undefined ? 'it is not in 2027' : 'that date is ' + (rest[j][0] || 'not available');
       rest[i][4] = (rest[i][4] ? rest[i][4] + '\n' : '') + 'Calendar move to ' + pretty_(newIso) + ' undone ' + stamp + ': ' + why + '.';
-      sh.getRange(row, 8).setValue(safeCell_(rest[i][4]));
+      sh.getRange(row, cols[4]).setValue(safeCell_(rest[i][4]));
       log.push(iso + ' move to ' + newIso + ' undone (' + why + ')');
       return;
     }
@@ -811,8 +817,13 @@ function readCalendarMoves_(sh, cal, isos, rest, props, tz) {
     ];
     rest[j] = moved;
     rest[i] = ['Open', '', '', '', '', ''];
-    sh.getRange(CONFIG.FIRST_ROW + j, 4, 1, 6).setValues([moved.map(safeCell_)]);
-    sh.getRange(row, 4, 1, 6).setValues([rest[i]]);
+    writeRow_(sh, CONFIG.FIRST_ROW + j, cols, moved.map(safeCell_));
+    writeRow_(sh, row, cols, rest[i]);
+    var style = headerCol_(sh, 'Style', true); // goes with the booking
+    if (style) {
+      sh.getRange(CONFIG.FIRST_ROW + j, style).setValue(sh.getRange(row, style).getValue());
+      sh.getRange(row, style).setValue('');
+    }
     props.deleteProperty('ev:' + iso);
     props.setProperty('ev:' + newIso, JSON.stringify({ id: stored.id, when: newWhen, info: stored.info, allDay: allDay }));
     log.push(iso + ' moved to ' + newIso + (newTime ? ' at ' + newTime : ''));
@@ -874,36 +885,47 @@ function isOurEvent_(ev) {
 }
 
 function availabilityCal_() {
-  var cals = CalendarApp.getCalendarsByName(CONFIG.AVAILABILITY_CAL);
-  if (!cals.length) throw new Error('No calendar named "' + CONFIG.AVAILABILITY_CAL + '" on this account.');
-  return cals[0];
+  var cal = CalendarApp.getCalendarById(CONFIG.AVAILABILITY_CAL_ID);
+  if (!cal) throw new Error('This account cannot open the availability calendar. Check AVAILABILITY_CAL_ID.');
+  return cal;
 }
 
-/**
- * Adds column I "Start Time" to the 2027 Calendar tab if it is not there,
- * styled like the Notes header and kept as plain text. Also adds it to the
- * Confirmed tab's list, if that tab still has its original formula.
- */
-function ensureStartColumn_(ss, sh) {
-  if (sh.getMaxColumns() < CONFIG.START_COL) {
-    sh.insertColumnsAfter(sh.getMaxColumns(), CONFIG.START_COL - sh.getMaxColumns());
+/* ───────────── Finding columns ───────────── */
+
+// Column number of a header in row 1. Missing: 0 if optional, else an error
+// that names the header, so nothing is ever written to the wrong column.
+function headerCol_(sh, name, optional) {
+  var heads = sh.getRange(1, 1, 1, sh.getMaxColumns()).getDisplayValues()[0];
+  for (var i = 0; i < heads.length; i++) {
+    if (String(heads[i]).trim().toLowerCase() === name.toLowerCase()) return i + 1;
   }
-  var head = sh.getRange(1, CONFIG.START_COL);
-  if (String(head.getValue()).trim()) return;
-  sh.getRange(1, 8).copyTo(head, { formatOnly: true });
-  head.setValue('Start Time');
-  sh.getRange(CONFIG.FIRST_ROW, CONFIG.START_COL, CONFIG.LAST_ROW - CONFIG.FIRST_ROW + 1, 1).setNumberFormat('@');
-
-  var conf = ss.getSheetByName('Confirmed');
-  if (!conf) return;
-  var f = conf.getRange('A2').getFormula();
-  if (f.indexOf("A2:H366") < 0 || f.indexOf('select A,B,D,E,F,G,H') < 0) return;
-  conf.getRange('A2').setFormula(f.replace('A2:H366', 'A2:I366').replace('select A,B,D,E,F,G,H', 'select A,B,D,E,I,F,G,H'));
-  conf.getRange(1, 1, 1, 8).setValues([['Date', 'Day', 'Status', 'Time of Day', 'Start Time', 'Venue', 'Region', 'Notes']]);
-  conf.getRange(1, 7).copyTo(conf.getRange(1, 8), { formatOnly: true });
+  if (optional) return 0;
+  throw new Error('No column named "' + name + '" in row 1 of ' + CONFIG.CALENDAR_TAB + '. Rename the header back.');
 }
 
-/* ───────────── Helpers ───────────── */
+function cols_(sh) {
+  return SHEET_COLS.map(function (name) { return headerCol_(sh, name); });
+}
+
+function pickCols_(row, cols) {
+  return cols.map(function (c) { return row[c - 1]; });
+}
+
+function writeRow_(sh, row, cols, vals) {
+  cols.forEach(function (c, i) { sh.getRange(row, c).setValue(vals[i]); });
+}
+
+// Adds a "Start Time" column at the end of 2027 Calendar if there is none,
+// styled like the Notes header and kept as plain text.
+function ensureStartColumn_(sh) {
+  if (headerCol_(sh, 'Start Time', true)) return;
+  sh.insertColumnAfter(sh.getMaxColumns());
+  var c = sh.getMaxColumns();
+  var head = sh.getRange(1, c);
+  sh.getRange(1, headerCol_(sh, 'Notes')).copyTo(head, { formatOnly: true });
+  head.setValue('Start Time');
+  sh.getRange(CONFIG.FIRST_ROW, c, CONFIG.LAST_ROW - CONFIG.FIRST_ROW + 1, 1).setNumberFormat('@');
+}
 
 function clean_(v, max) {
   if (v === null || v === undefined) return '';

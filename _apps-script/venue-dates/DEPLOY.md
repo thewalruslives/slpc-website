@@ -46,8 +46,8 @@ After you change the code, open **Deploy**, then **Manage deployments**. Click t
 | Permission | Why |
 |---|---|
 | See, edit, create spreadsheets | Read Date and Status, append to Requests, and mark requested Open dates as Held in 2027 Calendar. |
-| See, edit, share and delete your calendars | Read events on SLPC Availability Cal to block dates, and create, move and delete the events for Confirmed dates. It only changes events it made itself. |
-| Run while you are away (triggers) | Run the sync every 15 minutes, and react when you edit the sheet or change SLPC Availability Cal. |
+| See, edit, share and delete your calendars | Read events on SLPC Schedule Cal to block dates, and create, move and delete the events for Confirmed dates. It only changes events it made itself. |
+| Run while you are away (triggers) | Run the sync every 15 minutes, and react when you edit the sheet or change SLPC Schedule Cal. |
 | Read, compose, send and delete email (Gmail) | Needed to send as the SLPC alias. The code only sends one notice to aaron@secondlinepleasure.club per request, plus one confirmation to the venue. It reads only your list of send-as addresses. |
 
 "Anyone" on the deployment means anyone can load the page. It does not give anyone access to the sheet. Visitors only ever receive what `getCalendar()` and `submitRequest()` return.
@@ -55,9 +55,9 @@ After you change the code, open **Deploy**, then **Manage deployments**. Click t
 ## How the requirements are met
 
 - **Date and status only.** `readCalendar_()` reads column A and column D in two separate calls and returns `{d, s}` pairs. Columns E to I are never read, so they cannot be in any response.
-- **Private party requests never hold a date publicly.** They save to Requests (Request Type says "Private party") and send both emails. An Open date becomes **Requested** in 2027 Calendar, with the person's name and occasion in Venue, plus Region, Start Time and Notes. The public page shows Requested as Open. To approve, change Status to Held or Confirmed. To decline, set it to Open and clear the row. A second request for the same date is added to Notes. If a venue asks for a Requested date, the venue takes the hold and the party's details stay in Notes. If SLPC Availability Cal blocks a Requested date, it goes back to Requested when that event is deleted.
+- **Private party requests never hold a date publicly.** They save to Requests (Request Type says "Private party") and send both emails. An Open date becomes **Requested** in 2027 Calendar, with the person's name and occasion in Venue, plus Region, Start Time and Notes. The public page shows Requested as Open. To approve, change Status to Held or Confirmed. To decline, set it to Open and clear the row. A second request for the same date is added to Notes. If a venue asks for a Requested date, the venue takes the hold and the party's details stay in Notes. If SLPC Schedule Cal blocks a Requested date, it goes back to Requested when that event is deleted.
 - **Venue requests auto-hold dates.** Before saving, `submitRequest()` re-reads the calendar and refuses dates that are no longer Open or Held. It appends the request to Requests, then for each date:
-  - **Open** becomes **Held**. Time of Day is filled from the start time (10:00 AM to 12:30 PM is Midday, 1:00 to 4:30 PM is Afternoon, 5:00 PM on is Evening, Flexible leaves it blank). Venue and Region are filled with the venue name and city if they are empty. Notes gets a line starting "Web request" with the contact, email, phone, start time, event type, headcount, live music and their notes. Start Time (column I) gets the exact time they picked, or Flexible.
+  - **Open** becomes **Held**. Time of Day is filled from the start time (10:00 AM to 12:30 PM is Midday, 1:00 to 4:30 PM is Afternoon, 5:00 PM on is Evening, Flexible leaves it blank). Venue and Region are filled with the venue name and city if they are empty. Notes gets a line starting "Web request" with the contact, email, phone, start time, event type, headcount, live music and their notes. Start Time gets the exact time they picked, or Flexible.
   - **Already Held** keeps its status, venue and time. Notes gets a line starting "Also requested." with the later venue's time. Start Time is only filled if it was empty.
   - **Confirmed and Blocked** dates are never changed.
   - At most 40 dates a day are auto-held. Past that, requests still save and email you, but the dates stay Open, and the notice email says so.
@@ -76,7 +76,7 @@ The **Start Time** column (I) holds the exact start time. The script added it th
 
 ## Confirmed date events
 
-When a date's Status becomes **Confirmed**, an event appears on **SLPC Availability Cal** within a few seconds of your edit:
+When a date's Status becomes **Confirmed**, an event appears on **SLPC Schedule Cal** within a few seconds of your edit:
 
 - **Title:** `SLPC Boil: Venue (City)`, from the Venue and Region columns. **Location:** `Venue, City`. **Description:** the date's Notes.
 - **Time:** 3 hours from Start Time. If Start Time is blank or Flexible, it is an all-day event until you type a time, then it becomes a 3 hour event.
@@ -92,7 +92,7 @@ Every 15 minutes the sync also checks all of this, so anything it missed catches
 
 ## Availability calendar sync
 
-Any event on the Google Calendar named **SLPC Availability Cal** (on the account that runs the script) blocks its day in 2027 Calendar. All-day events block every day they cover. A timed event blocks the day it starts, plus the next day if it runs past midnight.
+Any event on **SLPC Schedule Cal** (first named SLPC Availability Cal; the script finds it by ID, so it can be renamed) blocks its day in 2027 Calendar. All-day events block every day they cover. A timed event blocks the day it starts, plus the next day if it runs past midnight.
 
 - **Open** dates with an event become **Blocked**. Notes gets a line starting `[Availability cal]` with the event title.
 - Delete the event and the date goes back to **Open** at the next sync, and that Notes line is removed. Only dates the sync blocked are reopened. Dates you block by hand stay blocked.
@@ -100,3 +100,6 @@ Any event on the Google Calendar named **SLPC Availability Cal** (on the account
 
 **Turn it on once:** in the script editor, pick `installSync` from the function menu and click Run. Approve the calendar and trigger permissions. It adds the Start Time column if it is missing, runs a sync right away, then every 15 minutes, and sets up the triggers that react to sheet edits and calendar changes within seconds. If Google refuses the calendar trigger (it sometimes does for secondary calendars), the log says so and the script checks the calendar every 5 minutes instead, so moves in Calendar reach the sheet within 5 minutes. The log lists what it blocked and which events it made. Run `installSync` again after any update that asks for new permissions. To sync on demand, run `syncAvailability`. To check it is scheduled, click the alarm clock icon (Triggers) in the left sidebar.
 
+### Changing the sheet's layout
+
+The script finds columns in 2027 Calendar by the header names in row 1, so you can add, move or resize columns. Date must stay in column A. Do not rename these headers: Status, Time of Day, Venue, Region, Notes, Start Time. If one goes missing the sync stops with an error naming it instead of writing in the wrong place.
